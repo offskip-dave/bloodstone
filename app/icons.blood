@@ -1,0 +1,249 @@
+/// Vector icons drawn on canvas so desktop and browser paint the same marks.
+namespace app
+
+@derive(Copy, Eq)
+pub enum Icon {
+    Gem
+    File
+    Folder
+    Down
+    Search
+    Plus
+    Pencil
+    Trash
+    Save
+    Split
+    Graph
+    Sun
+    Moon
+    Switcher
+    Commands
+    Reading
+    Source
+    Left
+    Right
+    Link
+    Backlink
+    Outline
+    Close
+    Box
+    Check
+}
+
+priv fn stroke(ink: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: 1.5, ink, caps: 1u32 }
+}
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x, y)
+}
+
+priv fn line(mut ctx: ui.canvas.Ctx, x1: f32, y1: f32, x2: f32, y2: f32, ink: ui.Color) {
+    ctx.line(app.pt(x1, y1), app.pt(x2, y2), app.stroke(ink))
+}
+
+priv fn paint_gem(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.tri_solid(app.pt(8.0, 1.5), app.pt(14.0, 6.5), app.pt(8.0, 8.0), ink, 0)
+    ctx.tri_solid(app.pt(8.0, 1.5), app.pt(8.0, 8.0), app.pt(2.0, 6.5), ink.with_alpha(0.78), 0)
+    ctx.tri_solid(app.pt(2.0, 6.5), app.pt(8.0, 8.0), app.pt(8.0, 14.5), ink.with_alpha(0.62), 0)
+    ctx.tri_solid(app.pt(14.0, 6.5), app.pt(8.0, 14.5), app.pt(8.0, 8.0), ink.with_alpha(0.88), 0)
+}
+
+priv fn paint_file(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 4.0, 2.0, 10.0, 2.0, ink)
+    app.line(mut ctx, 10.0, 2.0, 13.0, 5.0, ink)
+    app.line(mut ctx, 13.0, 5.0, 13.0, 14.0, ink)
+    app.line(mut ctx, 13.0, 14.0, 4.0, 14.0, ink)
+    app.line(mut ctx, 4.0, 14.0, 4.0, 2.0, ink)
+    app.line(mut ctx, 10.0, 2.0, 10.0, 5.0, ink)
+    app.line(mut ctx, 10.0, 5.0, 13.0, 5.0, ink)
+    app.line(mut ctx, 6.0, 8.0, 11.0, 8.0, ink)
+    app.line(mut ctx, 6.0, 11.0, 11.0, 11.0, ink)
+}
+
+priv fn paint_search(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(7.0, 7.0), 4.2, 0.0, 6.283185, app.stroke(ink))
+    app.line(mut ctx, 10.2, 10.2, 14.0, 14.0, ink)
+}
+
+priv fn paint_folder(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 2.5, 5.0, 6.0, 5.0, ink)
+    app.line(mut ctx, 6.0, 5.0, 7.5, 3.5, ink)
+    app.line(mut ctx, 7.5, 3.5, 13.5, 3.5, ink)
+    app.line(mut ctx, 13.5, 3.5, 13.5, 13.0, ink)
+    app.line(mut ctx, 13.5, 13.0, 2.5, 13.0, ink)
+    app.line(mut ctx, 2.5, 13.0, 2.5, 5.0, ink)
+}
+
+priv fn paint_down(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.5, 6.0, 8.0, 10.5, ink)
+    app.line(mut ctx, 8.0, 10.5, 12.5, 6.0, ink)
+}
+
+priv fn paint_plus(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 8.0, 3.0, 8.0, 13.0, ink)
+    app.line(mut ctx, 3.0, 8.0, 13.0, 8.0, ink)
+}
+
+priv fn paint_pencil(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.5, 12.5, 11.5, 4.5, ink)
+    app.line(mut ctx, 11.5, 4.5, 13.0, 6.0, ink)
+    app.line(mut ctx, 13.0, 6.0, 5.0, 14.0, ink)
+    app.line(mut ctx, 5.0, 14.0, 3.5, 12.5, ink)
+    app.line(mut ctx, 3.0, 14.0, 6.0, 14.0, ink)
+}
+
+priv fn paint_trash(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.5, 5.0, 12.5, 5.0, ink)
+    app.line(mut ctx, 6.0, 3.0, 10.0, 3.0, ink)
+    app.line(mut ctx, 5.0, 5.0, 5.5, 13.5, ink)
+    app.line(mut ctx, 11.0, 5.0, 10.5, 13.5, ink)
+    app.line(mut ctx, 5.5, 13.5, 10.5, 13.5, ink)
+    app.line(mut ctx, 8.0, 6.5, 8.0, 12.0, ink)
+}
+
+priv fn paint_save(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.0, 3.0, 11.5, 3.0, ink)
+    app.line(mut ctx, 11.5, 3.0, 13.0, 4.5, ink)
+    app.line(mut ctx, 13.0, 4.5, 13.0, 13.0, ink)
+    app.line(mut ctx, 13.0, 13.0, 3.0, 13.0, ink)
+    app.line(mut ctx, 3.0, 13.0, 3.0, 3.0, ink)
+    app.line(mut ctx, 5.0, 3.0, 5.0, 7.0, ink)
+    app.line(mut ctx, 5.0, 7.0, 11.0, 7.0, ink)
+    app.line(mut ctx, 11.0, 7.0, 11.0, 3.0, ink)
+    app.line(mut ctx, 5.5, 10.0, 10.5, 10.0, ink)
+}
+
+priv fn paint_split(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 2.5, 3.0, 13.5, 3.0, ink)
+    app.line(mut ctx, 13.5, 3.0, 13.5, 13.0, ink)
+    app.line(mut ctx, 13.5, 13.0, 2.5, 13.0, ink)
+    app.line(mut ctx, 2.5, 13.0, 2.5, 3.0, ink)
+    app.line(mut ctx, 8.0, 3.0, 8.0, 13.0, ink)
+}
+
+priv fn paint_graph(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(4.0, 11.0), 1.6, 0.0, 6.283185, app.stroke(ink))
+    ctx.arc(app.pt(8.0, 4.5), 1.6, 0.0, 6.283185, app.stroke(ink))
+    ctx.arc(app.pt(12.5, 10.0), 1.6, 0.0, 6.283185, app.stroke(ink))
+    app.line(mut ctx, 5.2, 10.0, 7.0, 5.8, ink)
+    app.line(mut ctx, 9.4, 5.4, 11.4, 8.8, ink)
+    app.line(mut ctx, 5.6, 11.0, 10.8, 10.2, ink)
+}
+
+priv fn paint_sun(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(8.0, 8.0), 3.0, 0.0, 6.283185, app.stroke(ink))
+    app.line(mut ctx, 8.0, 1.5, 8.0, 3.2, ink)
+    app.line(mut ctx, 8.0, 12.8, 8.0, 14.5, ink)
+    app.line(mut ctx, 1.5, 8.0, 3.2, 8.0, ink)
+    app.line(mut ctx, 12.8, 8.0, 14.5, 8.0, ink)
+}
+
+priv fn paint_moon(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(8.2, 8.0), 5.0, 0.7, 5.6, app.stroke(ink))
+    ctx.arc(app.pt(10.2, 7.2), 4.0, 1.1, 5.2, app.stroke(ink))
+}
+
+priv fn paint_switcher(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.0, 4.0, 13.0, 4.0, ink)
+    app.line(mut ctx, 3.0, 8.0, 13.0, 8.0, ink)
+    app.line(mut ctx, 3.0, 12.0, 10.0, 12.0, ink)
+}
+
+priv fn paint_commands(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.0, 5.0, 6.0, 8.0, ink)
+    app.line(mut ctx, 6.0, 8.0, 3.0, 11.0, ink)
+    app.line(mut ctx, 8.0, 11.5, 13.0, 11.5, ink)
+}
+
+priv fn paint_reading(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 2.5, 4.0, 7.5, 3.0, ink)
+    app.line(mut ctx, 7.5, 3.0, 7.5, 13.0, ink)
+    app.line(mut ctx, 7.5, 13.0, 2.5, 13.5, ink)
+    app.line(mut ctx, 2.5, 13.5, 2.5, 4.0, ink)
+    app.line(mut ctx, 8.5, 3.0, 13.5, 4.0, ink)
+    app.line(mut ctx, 13.5, 4.0, 13.5, 13.5, ink)
+    app.line(mut ctx, 13.5, 13.5, 8.5, 13.0, ink)
+    app.line(mut ctx, 8.5, 13.0, 8.5, 3.0, ink)
+}
+
+priv fn paint_source(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.0, 4.0, 13.0, 4.0, ink)
+    app.line(mut ctx, 3.0, 8.0, 13.0, 8.0, ink)
+    app.line(mut ctx, 3.0, 12.0, 9.0, 12.0, ink)
+}
+
+priv fn paint_left(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 10.0, 3.5, 5.5, 8.0, ink)
+    app.line(mut ctx, 5.5, 8.0, 10.0, 12.5, ink)
+}
+
+priv fn paint_right(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 6.0, 3.5, 10.5, 8.0, ink)
+    app.line(mut ctx, 10.5, 8.0, 6.0, 12.5, ink)
+}
+
+priv fn paint_link(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(6.0, 8.0), 3.0, 0.6, 5.6, app.stroke(ink))
+    ctx.arc(app.pt(10.0, 8.0), 3.0, 3.7, 2.6, app.stroke(ink))
+}
+
+priv fn paint_close(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 4.0, 4.0, 12.0, 12.0, ink)
+    app.line(mut ctx, 12.0, 4.0, 4.0, 12.0, ink)
+}
+
+priv fn paint_box(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 3.0, 3.0, 13.0, 3.0, ink)
+    app.line(mut ctx, 13.0, 3.0, 13.0, 13.0, ink)
+    app.line(mut ctx, 13.0, 13.0, 3.0, 13.0, ink)
+    app.line(mut ctx, 3.0, 13.0, 3.0, 3.0, ink)
+}
+
+priv fn paint_check(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.paint_box(mut ctx, ink)
+    app.line(mut ctx, 5.0, 8.0, 7.2, 10.6, ink)
+    app.line(mut ctx, 7.2, 10.6, 11.2, 5.4, ink)
+}
+
+pub fn paint_icon(mut ctx: ui.canvas.Ctx, kind: app.Icon, ink: ui.Color) {
+    match kind {
+        .Gem => app.paint_gem(mut ctx, ink)
+        .File => app.paint_file(mut ctx, ink)
+        .Folder => app.paint_folder(mut ctx, ink)
+        .Down => app.paint_down(mut ctx, ink)
+        .Search => app.paint_search(mut ctx, ink)
+        .Plus => app.paint_plus(mut ctx, ink)
+        .Pencil => app.paint_pencil(mut ctx, ink)
+        .Trash => app.paint_trash(mut ctx, ink)
+        .Save => app.paint_save(mut ctx, ink)
+        .Split => app.paint_split(mut ctx, ink)
+        .Graph => app.paint_graph(mut ctx, ink)
+        .Sun => app.paint_sun(mut ctx, ink)
+        .Moon => app.paint_moon(mut ctx, ink)
+        .Switcher => app.paint_switcher(mut ctx, ink)
+        .Commands => app.paint_commands(mut ctx, ink)
+        .Reading => app.paint_reading(mut ctx, ink)
+        .Source => app.paint_source(mut ctx, ink)
+        .Left => app.paint_left(mut ctx, ink)
+        .Right => app.paint_right(mut ctx, ink)
+        .Link => app.paint_link(mut ctx, ink)
+        .Backlink => app.paint_link(mut ctx, ink)
+        .Outline => app.paint_switcher(mut ctx, ink)
+        .Close => app.paint_close(mut ctx, ink)
+        .Box => app.paint_box(mut ctx, ink)
+        .Check => app.paint_check(mut ctx, ink)
+    }
+}
+
+pub fn icon(mut v: ui.View<app.Msg>, key: str, kind: app.Icon, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 16.0, h: 16.0 }) { mut ctx =>
+        app.paint_icon(mut ctx, kind, ink)
+    }
+}
+
+pub fn icon_lg(mut v: ui.View<app.Msg>, key: str, kind: app.Icon, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 22.0, h: 22.0 }) { mut ctx =>
+        app.paint_icon(mut ctx, kind, ink)
+    }
+}

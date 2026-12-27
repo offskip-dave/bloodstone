@@ -1,0 +1,37 @@
+Package {
+    name: "web"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "blood_ui_*"
+            "bs_*"
+            "open_surface"
+            "close_surface"
+            "step_surface"
+            "edit_surface"
+            "read_surface_quads"
+            "read_surface_tris"
+            "read_surface_icons"
+            "read_surface_runs"
+            "read_surface_glyphs"
+            "read_surface_strokes"
+            "read_surface_images"
+            "read_surface_clips"
+            "read_surface_text"
+            "read_surface_controls"
+            "read_surface_names"
+            "read_surface_surfaces"
+            "vault_clear"
+            "vault_put"
+            "vault_commit"
+        ]
+        common: Link { c_sources: ["hold.c", "ui_stubs.c"] }
+    }
+    deps: [
+        Dep { name: "app" }
+        Dep { name: "vault" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.web", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.doc", source: .Blood }
+    ]
+}

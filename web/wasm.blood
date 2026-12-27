@@ -1,0 +1,343 @@
+/// Wasm exports matching `ui.web` plus an in-memory vault snapshot.
+namespace web
+
+pub struct Host {
+    pub app: app.State
+    pub surface: Option<ui.web.Surface<app.Msg>>
+}
+
+extern service Hold {
+    fn host_ptr() -> u64 = "bs_host_ptr"
+    fn set_host_ptr(p: u64) = "bs_set_host_ptr"
+    fn ready() -> u64 = "bs_ready"
+    fn set_ready(v: u64) = "bs_set_ready"
+    fn scratch() -> u64 = "bs_scratch"
+    fn slice_ptr() -> u64 = "bs_slice_ptr"
+    fn load_u32(addr: u64) -> u32 = "bs_load_u32"
+    fn store_u32(addr: u64, v: u32) = "bs_store_u32"
+}
+
+priv fn boot_host() -> web.Host {
+    web.Host {
+        app: app.State.from_index("memory", web.sample_index())
+        surface: .None
+    }
+}
+
+priv fn dummy_host() -> web.Host {
+    web.Host {
+        app: app.State.empty()
+        surface: .None
+    }
+}
+
+priv fn vec_host_handle(holder: Box<Vec<Box<web.Host>>>) -> u32 needs { web.Hold, std.Unsafe } {
+    let p = std.ffi.MutPtr<[Vec<Box<web.Host>>]>.from_raw(web.Hold.scratch())
+    p.write(holder.view_of())
+    let buf = web.Hold.load_u32(web.Hold.slice_ptr()).to_u64()
+    web.Hold.load_u32(buf)
+}
+
+priv fn set_vec_host_handle(holder: Box<Vec<Box<web.Host>>>, handle: u32) needs { web.Hold, std.Unsafe } {
+    let p = std.ffi.MutPtr<[Vec<Box<web.Host>>]>.from_raw(web.Hold.scratch())
+    p.write(holder.view_of())
+    let buf = web.Hold.load_u32(web.Hold.slice_ptr()).to_u64()
+    web.Hold.store_u32(buf, handle)
+}
+
+priv fn boxed_dummy() -> Box<Vec<Box<web.Host>>> {
+    let hosts: Vec<Box<web.Host>> = []
+    hosts.push(Box.new(web.dummy_host()))
+    Box.new(move hosts)
+}
+
+priv fn leak_box(move inner: Box<web.Host>) needs { web.Hold, std.Unsafe } {
+    let hosts: Vec<Box<web.Host>> = []
+    hosts.push(move inner)
+    let holder = Box.new(move hosts)
+    web.Hold.set_host_ptr(web.vec_host_handle(holder).to_u64())
+    web.set_vec_host_handle(holder, 0)
+    web.Hold.set_ready(1)
+}
+
+priv fn ensure() needs { web.Hold, std.Unsafe } {
+    if web.Hold.ready() != 0 { return }
+    web.leak_box(Box.new(web.boot_host()))
+}
+
+priv fn flush_memory(mut app_state: app.State) {
+    if app.take_save(mut app_state) is .Some(pair) {
+        app_state.ix.upsert(pair.0, pair.1)
+    }
+    match app.take_fs(mut app_state) {
+        .None => {}
+        .Create => app_state.ix.upsert(app_state.fs_path.clone(), app_state.source.clone())
+        .Rename => {
+            if app_state.ix.note(app_state.fs_path) is .Some(n) {
+                app_state.ix.remove(app_state.fs_path.clone())
+                app_state.ix.upsert(app_state.fs_dest.clone(), n.body)
+            }
+        }
+        .Delete => app_state.ix.remove(app_state.fs_path.clone())
+        .Mkdir => vault.Index.add_folder(mut app_state.ix, app_state.fs_path.clone())
+        .Reload => {}
+    }
+}
+
+priv fn copy_index(ix: vault.Index) -> vault.Index {
+    let notes: Vec<vault.Note> = []
+    for n in ix.notes {
+        notes.push(vault.Note { path: n.path.clone(), body: n.body.clone() })
+    }
+    let out = vault.Index.build(move notes)
+    for folder in ix.folders {
+        vault.Index.add_folder(mut out, folder)
+    }
+    out
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: u32) -> u64 {
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host =>
+            host.surface = .Some(ui.web.Surface.open<app.Msg>(width, height, reduced != 0))
+        }
+        1
+    }
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) {
+    if handle != 1 { return }
+    provide { web.Hold, std.Unsafe } {
+        if web.Hold.ready() == 0 { return }
+        web.with_host { mut host => host.surface = .None }
+    }
+}
+
+@export("step_surface")
+pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> bool {
+    if handle != 1 { return false }
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host_step(now_ns, kind, mods, a, b, mut header)
+    }
+}
+
+priv fn with_host_step(now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> bool needs { web.Hold, std.Unsafe } {
+    web.with_host { mut host =>
+        if host.surface is .None { return false }
+        let surface = std.mem.replace(mut host.surface, .None)
+        let .Some(live) = surface else { return false }
+        let frame = live.step(mut host.app, now_ns, kind, mods, a, b)
+        web.flush_memory(mut host.app)
+        host.surface = .Some(live)
+        ui.web.write_header(frame, mut header) == 1
+    }
+}
+
+priv fn apply_host<R: ?Discard>(mut holder: Box<Vec<Box<web.Host>>>, body: |mut web.Host| -> R from { body }) -> R {
+    let vecs = holder.view_of_mut()
+    let boxes = vecs[0].view_of_mut()
+    let hosts = boxes[0].view_of_mut()
+    body(mut hosts[0])
+}
+
+priv fn with_host<R: ?Discard>(body: |mut web.Host| -> R from { body }) -> R needs { web.Hold, std.Unsafe } {
+    let holder = web.boxed_dummy()
+    let dummy_handle = web.vec_host_handle(holder)
+    web.set_vec_host_handle(holder, web.Hold.host_ptr().to_u32())
+    let result = web.apply_host(mut holder, body)
+    web.set_vec_host_handle(holder, dummy_handle)
+    result
+}
+
+@export("edit_surface")
+pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
+    if handle != 1 { return false }
+    provide { web.Hold, std.Unsafe } {
+        if web.Hold.ready() == 0 { return false }
+        web.with_host_edit(id, time_ns, basis, command, anchor, caret, data)
+    }
+}
+
+priv fn with_host_edit(id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool needs { web.Hold, std.Unsafe } {
+    web.with_host { mut host =>
+        if host.surface is .None { return false }
+        let surface = std.mem.replace(mut host.surface, .None)
+        let .Some(live) = surface else { return false }
+        let ok = live.edit(mut host.app, id, time_ns, basis, command, anchor, caret, data)
+        web.flush_memory(mut host.app)
+        host.surface = .Some(live)
+        ok
+    }
+}
+
+priv fn copy_plane_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 needs { web.Hold, std.Unsafe } {
+    if handle != 1 { return 0 }
+    if web.Hold.ready() == 0 { return 0 }
+    web.with_host { mut host =>
+        let .Some(surface) = host.surface else { return 0 }
+        surface.copy_quads(mut out)
+    }
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    provide { web.Hold, std.Unsafe } { web.copy_plane_quads(handle, mut out) }
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_tris(mut out)
+        }
+    }
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_icons(mut out)
+        }
+    }
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_runs(mut out)
+        }
+    }
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_glyphs(mut out)
+        }
+    }
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_strokes(mut out)
+        }
+    }
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_images(mut out)
+        }
+    }
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_clips(mut out)
+        }
+    }
+}
+
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_text(mut out)
+        }
+    }
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_controls(mut out)
+        }
+    }
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_names(mut out)
+        }
+    }
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        if handle != 1 || web.Hold.ready() == 0 { return 0 }
+        web.with_host { mut host =>
+            let .Some(surface) = host.surface else { return 0 }
+            surface.copy_surfaces(mut out)
+        }
+    }
+}
+
+@export("vault_clear")
+pub fn vault_clear() {
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host =>
+            host.app = app.State.from_index("memory", vault.Index.empty())
+        }
+    }
+}
+
+@export("vault_put")
+pub fn vault_put(path: [u8], body: [u8]) -> bool {
+    let p = try { std.text.from_utf8_slice(path)? } catch { std.Malformed => return false }
+    let b = try { std.text.from_utf8_slice(body)? } catch { std.Malformed => return false }
+    if !vault.safe_rel(p) || !vault.is_note_path(p) { return false }
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host => host.app.ix.upsert(p, b) }
+        true
+    }
+}
+
+@export("vault_commit")
+pub fn vault_commit() {
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host =>
+            let ix = web.copy_index(host.app.ix)
+            host.app = app.State.from_index("memory", ix)
+        }
+    }
+}

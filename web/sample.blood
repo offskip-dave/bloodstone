@@ -1,0 +1,23 @@
+/// Bundled sample vault for the browser host.
+namespace web
+
+pub fn sample_index() -> vault.Index {
+    vault.Index.build([
+        vault.Note {
+            path: "Welcome.md"
+            body: "# Welcome to Bloodstone\n\nBloodstone is a local-first vault of Markdown notes.\n\nOpen [[Wikilinks]] to see how notes connect, or jump to [[Notes/Daily|the daily note]].\n\nThis page also links to [[Missing Note]] so unresolved links stay visible.\n\n#guide #start\n"
+        },
+        vault.Note {
+            path: "Wikilinks.md"
+            body: "# Wikilinks\n\nObsidian-style links:\n\n- Note link: [[Welcome]]\n- Alias: [[Welcome|home]]\n- Heading: [[Welcome#Welcome to Bloodstone]]\n- Same-note heading: [[#Wikilinks]]\n- Path link: [[Notes/Daily]]\n\nBack to [[Welcome]].\n\n```blood\n// [[Welcome]] inside a fence still looks like a link in source\nfn main() {}\n```\n"
+        },
+        vault.Note {
+            path: "Notes/Daily.md"
+            body: "---\ntitle: Daily\ntags: [daily]\n---\n\n# Daily\n\nA short daily page that points at [[Wikilinks]] and [[Welcome]].\n\n- [ ] Review the graph\n- [x] Open the sample vault\n\n| Mode | Shortcut |\n| --- | --- |\n| Source | Ctrl+E |\n| Search | Ctrl+Shift+F |\n"
+        },
+        vault.Note {
+            path: "Graph.md"
+            body: "# Graph\n\nThis note exists so the graph has a third cluster.\n\nSee [[Welcome]], [[Wikilinks]], and [[Notes/Daily]].\n\n#graph\n"
+        },
+    ])
+}

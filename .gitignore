@@ -1,0 +1,7 @@
+.blood/
+*.png
+!web/bloodstone.png
+!assets/bloodstone.png
+desktop/bloodstone
+web/surface.wasm
+web/js/

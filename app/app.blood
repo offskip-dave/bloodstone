@@ -1,0 +1,277 @@
+/// Shared Bloodstone application: message handling for desktop and Wasm hosts.
+namespace app
+
+impl ui.App<app.Msg> for app.State {
+    fn draw(s: app.State, mut v: ui.View<app.Msg>) { app.draw(s, mut v) }
+    fn on(mut s: app.State, msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) { app.on(mut s, msg.clone(), mut cmds) }
+}
+
+pub fn on(mut s: app.State, move msg: app.Msg, mut _cmds: ui.Cmds<app.Msg>) {
+    match move msg {
+        .Open { path } => app.request_open(mut s, path)
+        .OpenAnyway { path } => {
+            s.dirty = false
+            s.overlay = .None
+            app.open_now(mut s, path)
+        }
+        .CloseTab { index } => app.close_tab(mut s, index)
+        .PickTab { index } => app.pick_tab(mut s, index)
+        .ToggleMode => {
+            if !s.reading { app.sync_source(mut s) }
+            s.reading = !s.reading
+        }
+        .ToggleTheme => s.dark = !s.dark
+        .ToggleSplit => {
+            s.split = !s.split
+            if s.split && s.split_path.is_empty() { s.split_path = app.active_path(s) }
+        }
+        .ToggleGraph => s.show_graph = !s.show_graph
+        .ToggleLeft => s.show_left = !s.show_left
+        .ToggleRight => s.show_right = !s.show_right
+        .Save => {
+            app.sync_source(mut s)
+            s.want_save = true
+            s.dirty = false
+            s.status = "Saved"
+        }
+        .Filter { text } => s.filter = text
+        .Query { text } => s.query = text
+        .PathDraft { text } => s.path_draft = text
+        .NewName { text } => s.new_name = text
+        .Line { index, text } => {
+            s.source = app.replace_line(s.source, index, text)
+            s.dirty = true
+            s.reading = false
+            app.sync_source(mut s)
+        }
+        .Follow { target } => {
+            let from = app.active_path(s)
+            if s.ix.resolve(from, target) is .Some(dest) {
+                app.request_open(mut s, dest)
+            } else {
+                s.status = "Unresolved link"
+            }
+        }
+        .ShowSwitcher => { s.overlay = .Switcher; s.query = "" }
+        .ShowPalette => { s.overlay = .Palette; s.query = "" }
+        .ShowSearch => { s.overlay = .Search; s.query = "" }
+        .HideOverlay => {
+            s.overlay = .None
+            s.naming = false
+        }
+        .Run { name } => app.run_command(mut s, name)
+        .ConfirmYes => {
+            let path = s.pending_open.clone()
+            s.pending_open = ""
+            s.overlay = .None
+            s.dirty = false
+            if !path.is_empty() { app.open_now(mut s, path) }
+        }
+        .ConfirmNo => {
+            s.pending_open = ""
+            s.overlay = .None
+        }
+        .NewNote => app.new_note(mut s)
+        .NewFolder => app.new_folder(mut s)
+        .ToggleFolder { path } => app.toggle_folder(mut s, path)
+        .RenameNote => app.rename_note(mut s)
+        .DeleteNote => app.delete_note(mut s)
+        .AskDelete => {
+            s.pending_open = app.active_path(s)
+            s.overlay = .Confirm
+            s.status = "Delete note?"
+        }
+        .HostReload { path, body } => {
+            s.ix.upsert(path.clone(), body.clone())
+            if app.active_path(s) == path && !s.dirty { s.source = body }
+            s.status = "Reloaded"
+        }
+        .HostGone { path } => {
+            s.ix.remove(path.clone())
+            app.drop_tab(mut s, path)
+        }
+        .SetStatus { text } => s.status = text
+        .Tick => {}
+        .LoadVault { path } => s.path_draft = path
+    }
+}
+
+priv fn pick_tab(mut s: app.State, index: u64) {
+    if index >= s.tabs.len() { return }
+    app.request_open(mut s, s.tabs[index].clone())
+    if !s.dirty { s.active = index }
+}
+
+priv fn close_tab(mut s: app.State, index: u64) {
+    if index >= s.tabs.len() { return }
+    if s.dirty && index == s.active {
+        s.overlay = .Confirm
+        s.pending_open = ""
+        return
+    }
+    let next: Vec<str> = []
+    for i in 0..s.tabs.len() {
+        if i != index { next.push(s.tabs[i].clone()) }
+    }
+    s.tabs = move next
+    if s.tabs.len() == 0 {
+        s.active = 0
+        s.source = ""
+        return
+    }
+    if s.active >= s.tabs.len() { s.active = s.tabs.len() - 1 }
+    app.open_now(mut s, s.tabs[s.active].clone())
+}
+
+priv fn drop_tab(mut s: app.State, path: str) {
+    let next: Vec<str> = []
+    for t in s.tabs {
+        if t != path { next.push(t.clone()) }
+    }
+    s.tabs = move next
+    if s.tabs.len() == 0 { s.source = ""; return }
+    if s.active >= s.tabs.len() { s.active = s.tabs.len() - 1 }
+    app.open_now(mut s, s.tabs[s.active].clone())
+}
+
+priv fn run_command(mut s: app.State, name: str) {
+    s.overlay = .None
+    match name {
+        "Save" => {
+            let cmds = ui.Cmds.new()
+            app.on(mut s, .Save, mut cmds)
+        }
+        "Toggle mode" => s.reading = !s.reading,
+        "Toggle theme" => s.dark = !s.dark,
+        "Toggle split" => {
+            let cmds = ui.Cmds.new()
+            app.on(mut s, .ToggleSplit, mut cmds)
+        }
+        "Toggle graph" => s.show_graph = !s.show_graph,
+        "Toggle left sidebar" => s.show_left = !s.show_left,
+        "Toggle right sidebar" => s.show_right = !s.show_right,
+        "Quick switcher" => { s.overlay = .Switcher; s.query = "" }
+        "Search" => { s.overlay = .Search; s.query = "" }
+        "New note" => app.new_note(mut s),
+        "New folder" => app.new_folder(mut s),
+        _ => {}
+    }
+}
+
+priv fn new_note(mut s: app.State) {
+    let typed = s.new_name.trim()
+    let custom = !s.naming && !typed.is_empty() && typed != "Untitled" && typed != "Untitled.md"
+    let path = if custom { app.note_path_for(s, typed) } else { app.unique_note(s, "Untitled") }
+    if !vault.safe_rel(path) || vault.skip_rel(path) {
+        s.status = "Bad name"
+        return
+    }
+    let title = vault.basename(path)
+    s.ix.upsert(path, "# $title\n")
+    s.fs_op = .Create
+    s.fs_path = path.clone()
+    s.naming = false
+    s.new_name = "Untitled.md"
+    app.open_now(mut s, path)
+    s.reading = false
+    s.dirty = true
+}
+
+priv fn new_folder(mut s: app.State) {
+    let typed = s.new_name.trim()
+    let custom = !s.naming && !typed.is_empty() && typed != "Untitled" && typed != "Untitled.md"
+    let path = if custom { app.folder_path_for(s, typed) } else { app.unique_folder(s, "Untitled") }
+    if path.is_empty() || !vault.safe_rel(path) || vault.skip_rel(path) {
+        s.status = "Bad folder"
+        return
+    }
+    vault.Index.add_folder(mut s.ix, path)
+    s.selected_folder = path.clone()
+    s.fs_op = .Mkdir
+    s.fs_path = path.clone()
+    s.naming = false
+    s.new_name = "Untitled.md"
+    s.status = "Folder $path"
+}
+
+priv fn unique_note(s: app.State, stem: str) -> str {
+    let first = app.note_path_for(s, stem)
+    if s.ix.note(first) is .None { return first }
+    for n in 1..1000 {
+        let name: str = "$stem $n"
+        let path = app.note_path_for(s, name)
+        if s.ix.note(path) is .None { return path }
+    }
+    first
+}
+
+priv fn unique_folder(s: app.State, stem: str) -> str {
+    let first = app.folder_path_for(s, stem)
+    if !s.ix.folders.contains(first) { return first }
+    for n in 1..1000 {
+        let name: str = "$stem $n"
+        let path = app.folder_path_for(s, name)
+        if !s.ix.folders.contains(path) { return path }
+    }
+    first
+}
+
+priv fn toggle_folder(mut s: app.State, path: str) {
+    s.selected_folder = path.clone()
+    let next: Vec<str> = []
+    let found: bool = false
+    for p in s.collapsed {
+        if p == path { found = true } else { next.push(p.clone()) }
+    }
+    if !found { next.push(path.clone()) }
+    s.collapsed = move next
+    s.status = "Folder $path"
+}
+
+priv fn rename_note(mut s: app.State) {
+    let from = app.active_path(s)
+    if from.is_empty() { return }
+    if !s.naming {
+        s.naming = true
+        s.new_name = vault.basename(from)
+        s.status = "Rename note"
+        return
+    }
+    let dest = vault.with_md(s.new_name.trim())
+    if !vault.safe_rel(dest) { s.status = "Bad name"; return }
+    let .Some(note) = s.ix.note(from) else { return }
+    s.ix.remove(from.clone())
+    s.ix.upsert(dest.clone(), note.body)
+    for t in mut s.tabs {
+        if t == from { t = dest.clone() }
+    }
+    s.fs_op = .Rename
+    s.fs_path = from
+    s.fs_dest = dest.clone()
+    s.naming = false
+    s.new_name = "Untitled.md"
+    app.open_now(mut s, dest)
+}
+
+priv fn delete_note(mut s: app.State) {
+    let path = app.active_path(s)
+    if path.is_empty() { return }
+    s.ix.remove(path.clone())
+    s.fs_op = .Delete
+    s.fs_path = path.clone()
+    app.drop_tab(mut s, path)
+}
+
+pub fn take_save(mut s: app.State) -> Option<(str, str)> {
+    if !s.want_save { return .None }
+    s.want_save = false
+    let path = app.active_path(s)
+    if path.is_empty() { return .None }
+    .Some((path, s.source.clone()))
+}
+
+pub fn take_fs(mut s: app.State) -> app.FsOp {
+    let op = s.fs_op
+    s.fs_op = .None
+    op
+}

@@ -1,0 +1,329 @@
+/// Linux/macOS/Windows Bloodstone host: vault picker, disk I/O, and live watching.
+namespace desktop
+
+pub struct Host {
+    pub app: app.State
+    pub watching: bool
+    pub tick_armed: bool
+    pub stamp: str
+}
+
+priv fn sample_root() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("sample-vault") catch { std.sys.IoError => false } {
+        return "sample-vault"
+    }
+    ""
+}
+
+priv fn config_path() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    std.path.join(std.path.join(home, ".config"), "bloodstone")
+}
+
+priv fn read_last() -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = std.path.join(desktop.config_path(), "last")
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError => ""
+        std.Malformed => ""
+    }
+}
+
+priv fn write_last(root: str) needs { std.sys.Env, std.sys.Fs } {
+    let dir = desktop.config_path()
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError => return }
+    try { std.sys.write_text(std.path.join(dir, "last"), root)? } catch { std.sys.IoError => () }
+}
+
+priv fn load_root(root: str) -> app.State needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let ix = vault.load(root)?
+        desktop.write_last(root)
+        app.State.from_index(root, move ix)
+    } catch {
+        vault.IoError.Failed => desktop.open_failed(root)
+        vault.IoError.Missing => desktop.open_failed(root)
+        vault.IoError.UnsafePath => desktop.open_failed(root)
+    }
+}
+
+priv fn open_failed(root: str) -> app.State {
+    let s = app.State.empty()
+    s.status = "Could not open vault"
+    s.path_draft = root.clone()
+    s
+}
+
+priv fn zenity_dir() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("zenity")
+    cmd.args.push("--file-selection")
+    cmd.args.push("--directory")
+    cmd.args.push("--title=Open Bloodstone vault")
+    try {
+        let out = std.sys.Process.run(cmd)?
+        out.stdout.trim().clone()
+    } catch {
+        std.sys.IoError => ""
+        std.sys.Nonzero => ""
+    }
+}
+
+priv fn flush(mut h: desktop.Host) needs { std.sys.Fs, std.os.Libc } {
+    if app.take_save(mut h.app) is .Some(pair) {
+        try { vault.save(h.app.vault_root, pair.0, pair.1)? } catch {
+            vault.IoError.Failed => h.app.status = "Save failed"
+            vault.IoError.Missing => h.app.status = "Save failed"
+            vault.IoError.UnsafePath => h.app.status = "Save failed"
+        }
+    }
+    match app.take_fs(mut h.app) {
+        .None => {}
+        .Create => {
+            try { vault.create(h.app.vault_root, h.app.fs_path, h.app.source)? } catch {
+                vault.IoError.Failed => h.app.status = "Create failed"
+                vault.IoError.Missing => h.app.status = "Create failed"
+                vault.IoError.UnsafePath => h.app.status = "Create failed"
+            }
+        }
+        .Rename => {
+            try {
+                let body = vault.read_note(h.app.vault_root, h.app.fs_path)?
+                vault.save(h.app.vault_root, h.app.fs_dest, body)?
+                std.os.remove_all(std.path.join(h.app.vault_root, h.app.fs_path))?
+            } catch {
+                vault.IoError.Failed => h.app.status = "Rename failed"
+                vault.IoError.Missing => h.app.status = "Rename failed"
+                vault.IoError.UnsafePath => h.app.status = "Rename failed"
+                std.os.Errno => h.app.status = "Rename failed"
+            }
+        }
+        .Delete => {
+            try { std.os.remove_all(std.path.join(h.app.vault_root, h.app.fs_path))? } catch { std.os.Errno => h.app.status = "Delete failed" }
+        }
+        .Mkdir => {
+            try { vault.mkdir(h.app.vault_root, h.app.fs_path)? } catch {
+                vault.IoError.Failed => h.app.status = "Folder failed"
+                vault.IoError.Missing => h.app.status = "Folder failed"
+                vault.IoError.UnsafePath => h.app.status = "Folder failed"
+            }
+        }
+        .Reload => desktop.reload(mut h)
+    }
+    desktop.refresh_stamp(mut h)
+}
+
+priv fn reload(mut h: desktop.Host) needs { std.sys.Fs } {
+    if h.app.vault_root.is_empty() { return }
+    try {
+        h.app.ix = vault.load(h.app.vault_root)?
+        let path = app.active_path(h.app)
+        if !path.is_empty() && !h.app.dirty {
+            if h.app.ix.note(path) is .Some(n) { h.app.source = n.body.clone() }
+        }
+        h.app.status = "Vault updated"
+        desktop.refresh_stamp(mut h)
+    } catch {
+        vault.IoError.Failed => h.app.status = "Reload failed"
+        vault.IoError.Missing => h.app.status = "Reload failed"
+        vault.IoError.UnsafePath => h.app.status = "Reload failed"
+    }
+}
+
+priv fn refresh_stamp(mut h: desktop.Host) needs { std.sys.Fs } {
+    if h.app.vault_root.is_empty() {
+        h.stamp = ""
+        return
+    }
+    try { h.stamp = vault.stamp(h.app.vault_root)? } catch {
+        vault.IoError.Failed => h.app.status = "Stamp failed"
+        vault.IoError.Missing => h.app.status = "Stamp failed"
+        vault.IoError.UnsafePath => h.app.status = "Stamp failed"
+    }
+}
+
+priv fn open_watch(mut h: desktop.Host) needs { std.sys.Fs } {
+    h.watching = !h.app.vault_root.is_empty()
+    h.tick_armed = false
+    desktop.refresh_stamp(mut h)
+}
+
+fn draw(h: desktop.Host, mut v: ui.View<app.Msg>) {
+    app.draw(h.app, mut v)
+}
+
+priv fn arm_tick(mut h: desktop.Host, mut cmds: ui.Cmds<app.Msg>) {
+    if h.watching && !h.tick_armed {
+        cmds.after(std.time.millis(800), .Tick)
+        h.tick_armed = true
+    }
+}
+
+fn on(mut h: desktop.Host, move msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.os.Libc } {
+    match move msg {
+        .Tick => {
+            h.tick_armed = false
+            desktop.poll_watch(mut h)
+        }
+        .LoadVault { path } => {
+            let root = if path.trim().is_empty() { desktop.zenity_dir() } else { path.trim().clone() }
+            if !root.is_empty() {
+                h.app = desktop.load_root(root)
+                desktop.open_watch(mut h)
+            }
+        }
+        .Save => {
+            let inner = ui.Cmds.new()
+            app.on(mut h.app, .Save, mut inner)
+            desktop.flush(mut h)
+        }
+        .NewNote => {
+            let inner = ui.Cmds.new()
+            app.on(mut h.app, .NewNote, mut inner)
+            desktop.flush(mut h)
+        }
+        .RenameNote => {
+            let inner = ui.Cmds.new()
+            app.on(mut h.app, .RenameNote, mut inner)
+            desktop.flush(mut h)
+        }
+        .DeleteNote => {
+            let inner = ui.Cmds.new()
+            app.on(mut h.app, .DeleteNote, mut inner)
+            desktop.flush(mut h)
+        }
+        .ConfirmYes => {
+            let deleting = h.app.status == "Delete note?"
+            let inner = ui.Cmds.new()
+            if deleting {
+                app.on(mut h.app, .DeleteNote, mut inner)
+                desktop.flush(mut h)
+                h.app.overlay = .None
+            } else {
+                app.on(mut h.app, .ConfirmYes, mut inner)
+            }
+        }
+        other => {
+            let inner = ui.Cmds.new()
+            app.on(mut h.app, move other, mut inner)
+            desktop.flush(mut h)
+        }
+    }
+    desktop.arm_tick(mut h, mut cmds)
+}
+
+priv fn poll_watch(mut h: desktop.Host) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if h.app.vault_root.is_empty() { return }
+    let changed = false
+    try {
+        let now = vault.stamp(h.app.vault_root)?
+        if now != h.stamp { changed = true }
+    } catch {
+        vault.IoError.Failed => changed = true
+        vault.IoError.Missing => changed = true
+        vault.IoError.UnsafePath => changed = true
+    }
+    try {
+        let w = watch.Watch.open(watch.Config { ignore: [".obsidian", ".git"], coalesce_ms: 50, gitignore: false })?
+        if w.attach(h.app.vault_root) is .Some(_) {
+            let events: Vec<watch.Event> = []
+            let n = try { w.next_batch(mut events, 0)? } catch { std.sys.IoError => 0 }
+            if n > 0 { changed = true }
+        }
+        w.close()
+    } catch {
+        std.sys.IoError => h.app.status = "Watch unavailable"
+    }
+    if changed { desktop.reload(mut h) }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock } {
+    provide { ui.WindowHost } {
+        let args = std.os.args()
+        let root = if args.len() > 0 && !args[0].starts_with("--") {
+            args[0].clone()
+        } else {
+            let last = desktop.read_last()
+            if !last.is_empty() && (std.sys.Fs.exists(last) catch { std.sys.IoError => false }) { last }
+            else { desktop.sample_root() }
+        }
+        let app_state = if root.is_empty() { app.State.empty() } else { desktop.load_root(root) }
+        let host = desktop.Host { app: app_state, watching: false, tick_armed: false, stamp: "" }
+        desktop.open_watch(mut host)
+        return desktop.run_window(host)
+    }
+}
+
+priv fn cursor_for(scene: ui.Scene<app.Msg>) -> ui.PointerCursor {
+    let hid = scene.hovered()
+    if hid.is_none() { return ui.PointerCursor.Default }
+    if scene.control(hid) is .Some(pick) {
+        if pick.target.action == ui.engine.Action.Field.to_u32() { return ui.PointerCursor.Text }
+        return ui.PointerCursor.Pointer
+    }
+    ui.PointerCursor.Pointer
+}
+
+priv fn apply_cursor(mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost } {
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return }
+    let leased = r.take_slot(ix)
+    if move leased is .Some(lw) {
+        defer r.restore_slot(ix, move lw)
+        let cursor = desktop.cursor_for(lw.session.scene)
+        let _ = lw.sh.set_cursor(cursor)
+    }
+}
+
+priv fn run_window(move host: desktop.Host) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.os.Libc } {
+    let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
+    defer r.close()
+    let s = move host
+    let opened = false
+    let clean = true
+    defer { if !clean { r.abort_turn() } }
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, "Bloodstone", 1100.0, 720.0)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        desktop.draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                    desktop.apply_cursor(mut r)
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    desktop.on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                    desktop.apply_cursor(mut r)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
+}

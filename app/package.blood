@@ -1,0 +1,14 @@
+Package {
+    name: "app"
+    caps: []
+    deps: [
+        Dep { name: "vault" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.doc", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "graph", source: .Blood }
+        Dep { name: "syntax", source: .Blood }
+    ]
+}

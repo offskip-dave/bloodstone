@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bloodstone</title>
+  <link rel="icon" href="./bloodstone.png" type="image/png">
+  <style>
+    html, body { margin: 0; height: 100%; background: #111113; color: #f4f4f5; font: 14px sans-serif; }
+    header { display: flex; gap: 12px; align-items: center; padding: 6px 12px; background: #18181b; }
+    header img { width: 22px; height: 22px; border-radius: 6px; }
+    header label, header input { cursor: pointer; }
+    #surface { position: relative; height: calc(100% - 48px); cursor: default; }
+    #back, #labels { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #status { opacity: 0.8; }
+    #error { color: #f88; padding: 8px 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="./bloodstone.png" alt="">
+    <strong>Bloodstone</strong>
+    <label>Import Markdown folder <input id="folder" type="file" webkitdirectory multiple></label>
+    <span id="status">Loading sample vault…</span>
+  </header>
+  <div id="error" hidden></div>
+  <div id="surface" data-height="auto" data-capture-scroll="true">
+    <canvas id="back"></canvas>
+    <canvas id="labels"></canvas>
+    <div id="access"></div>
+  </div>
+  <script type="module">
+    import { start } from './js/host.js?v=polish10e'
+
+    const status = document.getElementById('status')
+    const folder = document.getElementById('folder')
+
+    function liveExports() {
+      const e = globalThis.__bloodstoneWasm
+      if (!e) throw Error('Bloodstone Wasm is not ready')
+      return e
+    }
+
+    function writeBytes(e, bytes) {
+      const ptr = e.blood_alloc(bytes.length, 1)
+      new Uint8Array(e.memory.buffer, ptr, bytes.length).set(bytes)
+      return ptr
+    }
+
+    folder.addEventListener('change', async () => {
+      const files = [...folder.files].filter(f => f.name.endsWith('.md') && !f.webkitRelativePath.split('/').some(p => p.startsWith('.')))
+      if (!files.length) return
+      const e = liveExports()
+      e.vault_clear()
+      const enc = new TextEncoder()
+      for (const file of files) {
+        const rel = file.webkitRelativePath.split('/').slice(1).join('/') || file.name
+        const path = enc.encode(rel)
+        const body = enc.encode(await file.text())
+        const p = writeBytes(e, path)
+        const b = writeBytes(e, body)
+        e.vault_put(p, path.length, b, body.length)
+        e.blood_free(p, path.length)
+        e.blood_free(b, body.length)
+      }
+      e.vault_commit()
+      window.dispatchEvent(new Event('resize'))
+      status.textContent = `Imported ${files.length} notes`
+    })
+
+    start().then(() => { status.textContent = 'Sample vault ready' }).catch(err => {
+      const el = document.getElementById('error')
+      el.hidden = false
+      el.textContent = err?.message ?? String(err)
+    })
+  </script>
+</body>
+</html>

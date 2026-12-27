@@ -1,0 +1,970 @@
+/// Obsidian-like Bloodstone layout: tree, tabs, source/reading panes, sidebars, overlays.
+namespace app
+
+priv fn chip(mut v: ui.View<app.Msg>, t: ui.Theme, active: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: if active { .Some(t.subtle.with_alpha(0.28)) } else { .None }
+        hover_bg: .Some(t.subtle.with_alpha(0.16))
+        pressed_bg: .Some(t.subtle.with_alpha(0.32))
+        color: .Some(t.text)
+        hover_color: .Some(t.text)
+        radius: 4.0
+        pad: ui.Insets.xy(6.0, 4.0)
+    })
+}
+
+priv fn chrome_button(mut v: ui.View<app.Msg>, t: ui.Theme, key: str, icon_key: str, kind: app.Icon, label: str, active: bool, move msg: app.Msg) {
+    let st = app.chip(mut v, t, active)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        app.icon(mut v, icon_key, kind, if active { t.accent } else { t.muted })
+        if !label.is_empty() {
+            let ink = v.style(ui.Style { color: .Some(if active { t.text } else { t.text }) })
+            v.text_box("lbl", label, .Hug, .Hug, ink)
+        }
+    }
+}
+
+priv fn icon_button(mut v: ui.View<app.Msg>, t: ui.Theme, key: str, icon_key: str, kind: app.Icon, label: str, move msg: app.Msg) {
+    app.icon_button_active(mut v, t, key, icon_key, kind, label, false, move msg)
+}
+
+priv fn icon_button_active(mut v: ui.View<app.Msg>, t: ui.Theme, key: str, icon_key: str, kind: app.Icon, label: str, active: bool, move msg: app.Msg) {
+    let st = app.chip(mut v, t, active)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 0.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        app.icon(mut v, icon_key, kind, if active { t.accent } else { t.muted })
+        let hidden = v.style(ui.Style { opacity: 0.0, font: ui.Font.sized(0.01, 0u8) })
+        v.text_box("a11y", label, .Fixed { pt: 0.0 }, .Hug, hidden)
+    }
+}
+
+priv fn draw_picker(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let pane = v.style(ui.Style { pad: ui.Insets.all(24.0), color: .Some(t.text) })
+    v.col("picker", ui.Box { h: .Fill, gap: 10.0, style: pane }) { mut v =>
+        v.row("pick-brand", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            app.icon_lg(mut v, "pick-gem", .Gem, t.accent)
+            v.text("pick-title", "Bloodstone", app.ink(mut v, t))
+        }
+        v.label("Open a vault")
+        v.label("Type a folder path, or pass it on the command line.")
+        v.field("path", "Vault path", s.path_draft, app.field_spec(mut v, t, 34.0), |move text| app.Msg.PathDraft { text: move text })
+        app.chrome_button(mut v, t, "open-vault", "ic-open", .File, "Open vault", true, app.Msg.LoadVault { path: s.path_draft.clone() })
+        v.label(s.status)
+    }
+}
+
+priv fn theme_of(s: app.State) -> ui.Theme {
+    if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+}
+
+priv fn ink(mut v: ui.View<app.Msg>, t: ui.Theme) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(t.text) })
+}
+
+priv fn field_spec(mut v: ui.View<app.Msg>, t: ui.Theme, h: f32) -> ui.FieldSpec {
+    let st = v.style(ui.Style {
+        bg: .Some(t.bg)
+        color: .Some(t.text)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 4.0
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    ui.FieldSpec { h: .Fixed { pt: h }, style: st }
+}
+
+priv fn kit_theme(s: app.State) -> ui.tokens.Theme {
+    if s.dark { .Dark } else { .Light }
+}
+
+pub fn draw(s: app.State, mut v: ui.View<app.Msg>) {
+    let t = app.theme_of(s)
+    let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        app.bind_keys(mut v)
+        v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.vault_root.is_empty() && s.ix.notes.len() == 0 {
+                app.draw_picker(s, mut v, t)
+            } else {
+                v.row("body", ui.Box { h: .Fill }) { mut v =>
+                    app.draw_ribbon(s, mut v, t)
+                    app.draw_sidebar(s, mut v, t)
+                    app.draw_center(s, mut v, t)
+                    app.draw_right(s, mut v, t)
+                }
+            }
+            app.draw_status(s, mut v, t)
+        }
+        if s.overlay is .None {} else { app.draw_overlay(s, mut v, t) }
+    }
+}
+
+priv fn bind_keys(mut v: ui.View<app.Msg>) {
+    v.key(.Char { ch: 115 }, ui.Mods { cmd: true }, .Save)
+    v.key(.Char { ch: 101 }, ui.Mods { cmd: true }, .ToggleMode)
+    v.key(.Char { ch: 112 }, ui.Mods { cmd: true }, .ShowSwitcher)
+    v.key(.Char { ch: 111 }, ui.Mods { cmd: true }, .ShowSwitcher)
+    v.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true }, .ShowSearch)
+    v.key(.Char { ch: 92 }, ui.Mods { cmd: true }, .ToggleSplit)
+    v.key(.Char { ch: 91 }, ui.Mods { cmd: true }, .ToggleLeft)
+    v.key(.Char { ch: 93 }, ui.Mods { cmd: true }, .ToggleRight)
+    v.key(.Escape, ui.Mods {}, .HideOverlay)
+}
+
+priv fn draw_ribbon(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let rail = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(4.0, 8.0) })
+    v.col("ribbon", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fill, gap: 4.0, style: rail, align: .Center }) { mut v =>
+        app.icon(mut v, "ribbon-gem", .Gem, t.accent)
+        app.icon_button_active(mut v, t, "rib-files", "ic-rib-files", .File, "Files", s.show_left, .ToggleLeft)
+        app.icon_button(mut v, t, "rib-search", "ic-rib-search", .Search, "Search", .ShowSearch)
+        app.icon_button(mut v, t, "rib-switch", "ic-rib-switch", .Switcher, "Quick switcher", .ShowSwitcher)
+        app.icon_button_active(mut v, t, "rib-graph", "ic-rib-graph", .Graph, "Graph", s.show_graph, .ToggleGraph)
+        app.icon_button(mut v, t, "rib-cmds", "ic-rib-cmds", .Commands, "Commands", .ShowPalette)
+        app.icon_button(mut v, t, "rib-theme", "ic-rib-theme", if s.dark { .Sun } else { .Moon }, if s.dark { "Light" } else { "Dark" }, .ToggleTheme)
+        app.icon_button_active(mut v, t, "rib-right", "ic-rib-right", .Backlink, "Backlinks", s.show_right, .ToggleRight)
+    }
+}
+
+priv fn draw_sidebar(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    if !s.show_left { return }
+    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(8.0, 6.0) })
+    v.col("side", ui.Box { w: .Fixed { pt: 240.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
+        v.row("file-ops", ui.Box { gap: 2.0, align: .Center }) { mut v =>
+            app.icon_button(mut v, t, "new", "ic-new", .Plus, "New note", .NewNote)
+            app.icon_button(mut v, t, "folder", "ic-folder-new", .Folder, "New folder", .NewFolder)
+            app.icon_button(mut v, t, "ren", "ic-ren", .Pencil, "Rename", .RenameNote)
+            app.icon_button(mut v, t, "del", "ic-del", .Trash, "Delete", .AskDelete)
+            app.icon_button(mut v, t, "hide-left", "ic-hide-left", .Left, "Hide files", .ToggleLeft)
+        }
+        v.row("filter-row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            app.icon(mut v, "ic-filter", .Search, t.muted)
+            v.field("filter", "Filter", s.filter, app.field_spec(mut v, t, 30.0), |move text| app.Msg.Filter { text: move text })
+        }
+        if s.naming {
+            v.field("new-name", "Rename", s.new_name, app.field_spec(mut v, t, 30.0), |move text| app.Msg.NewName { text: move text })
+        }
+        v.scroll("tree", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+            let rows = app.visible_tree(s)
+            for i in 0..rows.len() {
+                app.draw_tree_row(s, mut v, t, rows[i].clone())
+            }
+        }
+        v.rect("side-gap", ui.Box { h: .Fill })
+        let vault_name = if s.vault_root.is_empty() { "Vault" } else { vault.leaf_name(s.vault_root) }
+        let foot = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+        v.text_box("vault-name", vault_name, .Fill, .Hug, foot)
+    }
+}
+
+priv fn draw_tree_row(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, row: vault.TreeRow) {
+    let folder = row.kind is .Folder
+    let active = !folder && row.path == app.active_path(s)
+    let st = app.chip(mut v, t, active)
+    let key: str = if folder { "dir-" } else { "note-" }
+    key.push(row.path)
+    let icon_key: str = "tic-"
+    icon_key.push(key)
+    let pad_l: f32 = 6.0 + row.depth.to_f32() * 16.0 + if folder { 0.0 } else { 18.0 }
+    let name_st = v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    v.row(key, ui.Box { gap: 6.0, align: .Center, w: .Fill, style: st, pad: ui.Insets { left: pad_l, top: 2.0, right: 6.0, bottom: 2.0 } }) { mut v =>
+        if folder {
+            v.on_click(app.Msg.ToggleFolder { path: row.path.clone() })
+            v.describe_click_label(row.path)
+            app.icon(mut v, icon_key, if row.open { .Down } else { .Right }, t.subtle)
+            let fold_key: str = icon_key.clone()
+            fold_key.push("-f")
+            app.icon(mut v, fold_key, .Folder, if active { t.accent } else { t.muted })
+        } else {
+            v.on_click(app.Msg.Open { path: row.path.clone() })
+            v.describe_click_label(row.path)
+        }
+        v.text_box("name", row.name, .Fill, .Hug, name_st)
+    }
+}
+
+priv fn draw_center(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    v.col("center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        app.draw_tabs(s, mut v, t)
+        app.draw_view_header(s, mut v, t)
+        v.rect("header-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+        if s.show_graph {
+            app.draw_graph(s, mut v, t)
+        } else if s.split {
+            v.row("panes", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+                app.draw_pane(s, mut v, t, "left", app.active_path(s), true)
+                app.draw_pane(s, mut v, t, "right", s.split_path.clone(), false)
+            }
+        } else {
+            app.draw_pane(s, mut v, t, "main", app.active_path(s), true)
+        }
+    }
+}
+
+priv fn draw_view_header(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let bar = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(16.0, 6.0) })
+    v.row("view-header", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar }) { mut v =>
+        let path = app.active_path(s)
+        let crumb = app.crumb_of(path)
+        let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        v.text_box("crumb", crumb, .Fill, .Hug, muted)
+        app.icon_button(mut v, t, "mode", "ic-mode", if s.reading { .Reading } else { .Source }, if s.reading { "Reading" } else { "Source" }, .ToggleMode)
+        app.icon_button_active(mut v, t, "save", "ic-save", .Save, "Save", s.dirty, .Save)
+        app.icon_button_active(mut v, t, "split", "ic-split", .Split, if s.split { "Unsplit" } else { "Split" }, s.split, .ToggleSplit)
+        app.icon_button_active(mut v, t, "graph", "ic-graph", .Graph, if s.show_graph { "Note" } else { "Graph" }, s.show_graph, .ToggleGraph)
+    }
+}
+
+priv fn draw_tabs(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let bar = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(6.0, 4.0) })
+    v.row("tabs", ui.Box { gap: 2.0, style: bar, align: .Center }) { mut v =>
+        if s.tabs.len() == 0 {
+            v.label("No open notes")
+        }
+        for i in 0..s.tabs.len() {
+            let path = s.tabs[i].clone()
+            let title = vault.basename(path)
+            let active = i == s.active
+            let st = v.style(ui.Style {
+                bg: if active { .Some(t.bg) } else { .None }
+                hover_bg: .Some(t.subtle.with_alpha(0.16))
+                radius: 4.0
+                pad: ui.Insets.xy(8.0, 5.0)
+            })
+            let close_key: str = "tab-x-"
+            std.text.push_u64(mut close_key, i)
+            v.row(path, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: st }) { mut v =>
+                v.on_click(app.Msg.PickTab { index: i })
+                v.describe_click_label(title)
+                let ink = v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }) })
+                v.text_box("tab-name", title, .Hug, .Hug, ink)
+                app.icon_button(mut v, t, close_key, close_key, .Close, "Close tab", app.Msg.CloseTab { index: i })
+            }
+        }
+        app.icon_button(mut v, t, "tab-new", "ic-tab-new", .Plus, "New note", .NewNote)
+    }
+}
+
+priv fn draw_pane(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, path: str, primary: bool) {
+    let pane = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(48.0, 28.0) })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, style: pane }) { mut v =>
+        if path.is_empty() {
+            v.label("Open a note from the file tree")
+            return
+        }
+        if primary && !s.reading {
+            app.draw_source(s, mut v)
+        } else {
+            let body = if primary { s.source.clone() } else {
+                match s.ix.note(path) {
+                    .Some(n) => n.body.clone()
+                    .None => ""
+                }
+            }
+            v.col("measure", ui.Box { w: .Fill, h: .Fill, max_w: 720.0, align: .Start, gap: 18.0 }) { mut v =>
+                let title_font = ui.Font.sized(32.0, ui.FACE_SEMIBOLD)
+                let title_st = v.style(ui.Style { font: title_font, color: .Some(t.text) })
+                app.draw_wrapped(mut v, "title", app.wrap_px(s, mut v, app.reading_title(path, body), title_font), title_st)
+                app.draw_reading(s, mut v, t, body)
+            }
+        }
+    }
+}
+
+priv fn draw_source(s: app.State, mut v: ui.View<app.Msg>) {
+    v.scroll("source", ui.Box { h: .Fill }) { mut v =>
+        let lines = app.lines_of(s.source)
+        for i in 0..lines.len() {
+            let value = lines[i].clone()
+            let key: str = "ln"
+            std.text.push_u64(mut key, i)
+            v.field(key, "", value, app.field_spec(mut v, app.theme_of(s), 28.0), |move text| app.Msg.Line { index: i, text: move text })
+        }
+    }
+}
+
+priv struct Piece {
+    kind: str
+    text: str
+    level: u64
+}
+
+priv fn collect_pieces(body: str) -> Vec<app.Piece> {
+    let src = vault.body_without_frontmatter(body)
+    let out: Vec<app.Piece> = []
+    let item_mark: str = ""
+    md.parse_events(src, .Gfm) { batch, mut _inlines =>
+        for ev in batch.events {
+            match ev {
+                .Heading { level, text } => out.push(app.Piece { kind: "h", text: app.span_text(batch, text), level })
+                .Para { text, parent } => {
+                    let line = app.span_text(batch, text)
+                    if parent is .Some(_) || !item_mark.is_empty() {
+                        let packed: str = item_mark.clone()
+                        packed.push(line)
+                        out.push(app.Piece { kind: "i", text: packed, level: 0 })
+                        item_mark = ""
+                    } else {
+                        out.push(app.Piece { kind: "p", text: line, level: 0 })
+                    }
+                }
+                .Code { info, text } => {
+                    let lang = app.span_text(batch, info).trim()
+                    let code = app.span_text(batch, text)
+                    let packed: str = lang.clone()
+                    packed.push("\n")
+                    packed.push(code)
+                    out.push(app.Piece { kind: "c", text: packed, level: 0 })
+                }
+                .Rule => out.push(app.Piece { kind: "r", text: "", level: 0 })
+                .Item { kind, task, .. } => {
+                    item_mark = if task is .Checked { "[x] " } else if task is .Unchecked { "[ ] " } else if kind is .Ordered { start: _ } { "1. " } else { "• " }
+                }
+                .Table { text, layout: _ } => out.push(app.Piece { kind: "t", text: app.span_text(batch, text), level: 0 })
+                .Raw { text } => out.push(app.Piece { kind: "p", text: app.span_text(batch, text), level: 0 })
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+priv fn reading_title(path: str, body: str) -> str {
+    let pieces = app.collect_pieces(body)
+    if pieces.len() > 0 && pieces[0].kind == "h" && pieces[0].level <= 1 {
+        return pieces[0].text.clone()
+    }
+    vault.basename(path)
+}
+
+priv fn draw_reading(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, body: str) {
+    let pieces = app.collect_pieces(body)
+    v.scroll("read", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        for i in 0..pieces.len() {
+            let piece = pieces[i].clone()
+            if i == 0 && piece.kind == "h" && piece.level <= 1 { continue }
+            app.draw_piece(s, mut v, t, i, piece)
+        }
+    }
+}
+
+priv fn span_text(batch: md.Batch, span: md.Span) -> str {
+    try { std.text.from_utf8_slice(span.slice(batch.text))? } catch { std.Malformed => "" }
+}
+
+priv fn draw_piece(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, piece: app.Piece) {
+    if piece.kind == "h" {
+        let size: f32 = if piece.level <= 1 { 22.0 } else if piece.level == 2 { 18.0 } else { 16.0 }
+        let font = ui.Font.sized(size, ui.FACE_SEMIBOLD)
+        let st = v.style(ui.Style { font, color: .Some(t.accent) })
+        let key: str = "h"
+        std.text.push_u64(mut key, i)
+        app.draw_wrapped(mut v, key, app.wrap_px(s, mut v, piece.text, font), st)
+        v.describe_heading()
+        return
+    }
+    if piece.kind == "p" {
+        app.draw_inline_line(s, mut v, t, i, piece.text)
+        return
+    }
+    if piece.kind == "c" {
+        let lang = piece.text.lines()
+        let first = if lang.len() > 0 { lang[0].clone() } else { "" }
+        app.draw_code(mut v, t, i, first, piece.text)
+        return
+    }
+    if piece.kind == "r" {
+        let key: str = "hr"
+        std.text.push_u64(mut key, i)
+        v.rect(key, ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+        return
+    }
+    if piece.kind == "i" {
+        let key: str = "li"
+        std.text.push_u64(mut key, i)
+        if piece.text.starts_with("[ ] ") || piece.text.starts_with("[x] ") {
+            app.draw_task(s, mut v, t, i, piece.text)
+            return
+        }
+        v.col(key, ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { left: 8.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
+            app.draw_inline_line(s, mut v, t, i, piece.text)
+        }
+        return
+    }
+    if piece.kind == "t" {
+        app.draw_table(mut v, t, i, piece.text)
+        return
+    }
+    let key: str = "b"
+    std.text.push_u64(mut key, i)
+    v.text(key, piece.text, ui.StyleId.none())
+}
+
+priv fn crumb_of(path: str) -> str {
+    if path.is_empty() { return "No note open" }
+    let dir = vault.dir_of(path)
+    let leaf = vault.basename(path)
+    if dir.is_empty() { return leaf }
+    let out: str = dir
+    out.push(" / ")
+    out.push(leaf)
+    out
+}
+
+priv struct Tok {
+    kind: str
+    text: str
+    target: str
+    resolved: bool
+}
+
+priv fn draw_inline_line(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, line: str) {
+    let links = vault.links(line)
+    if links.len() == 0 && app.find_tag(line) is .None {
+        let key: str = "p"
+        std.text.push_u64(mut key, i)
+        let font = ui.Font { line_height: 22.0, ..ui.Font.sized(15.0, ui.FACE_REGULAR) }
+        let body = v.style(ui.Style { font, color: .Some(t.text) })
+        app.draw_wrapped(mut v, key, app.wrap_px(s, mut v, line, font), body)
+        return
+    }
+    app.draw_flow(s, mut v, t, i, line)
+}
+
+priv fn draw_wrapped(mut v: ui.View<app.Msg>, key: str, text: str, style: ui.StyleId) {
+    let lines = text.lines()
+    if lines.len() <= 1 {
+        v.text_box(key, text, .Fill, .Hug, style)
+        return
+    }
+    v.col(key, ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+        for n in 0..lines.len() {
+            let row: str = key.clone()
+            row.push("-")
+            std.text.push_u64(mut row, n)
+            v.text_box(row, lines[n].clone(), .Fill, .Hug, style)
+        }
+    }
+}
+
+priv fn ink_width(mut v: ui.View<app.Msg>, text: str, font: ui.Font) -> f32 {
+    let w = v.measure_text(text, font)
+    let size = if font.size_pt > 0.0 { font.size_pt } else { 15.0 }
+    let floor = text.len().to_f32() * size * 0.62
+    if w > floor { w } else { floor }
+}
+
+priv fn wrap_px(s: app.State, mut v: ui.View<app.Msg>, line: str, font: ui.Font) -> str {
+    let max_w = app.reading_width(s, mut v)
+    if app.ink_width(mut v, line, font) <= max_w { return line.clone() }
+    let words = line.split(" ")
+    let out: str = ""
+    let used: f32 = 0.0
+    let space = v.measure_text(" ", font)
+    let gap = if space > 0.0 { space } else { 4.0 }
+    for i in 0..words.len() {
+        let word = words[i].clone()
+        if word.is_empty() { continue }
+        let width = app.ink_width(mut v, word, font)
+        let extra = if used <= 0.0 { width } else { gap + width }
+        if used > 0.0 && used + extra > max_w {
+            out.push("\n")
+            used = 0.0
+        } else if used > 0.0 {
+            out.push(" ")
+            used += gap
+        }
+        out.push(word)
+        used += width
+    }
+    out
+}
+
+priv fn reading_width(s: app.State, mut v: ui.View<app.Msg>) -> f32 {
+    let w = v.width()
+    w -= 40.0
+    if s.show_left { w -= 240.0 }
+    if s.show_right { w -= 220.0 }
+    if s.split { w = w * 0.5 }
+    w -= 128.0
+    if w > 720.0 { w = 720.0 }
+    if w < 140.0 { 140.0 } else { w }
+}
+
+priv fn punct_word(word: str) -> bool {
+    let bytes: [u8] = word
+    if bytes.len() == 0 { return false }
+    let b = bytes[0]
+    b == 44 || b == 46 || b == 59 || b == 58 || b == 33 || b == 63
+}
+
+priv fn push_words(mut toks: Vec<app.Tok>, text: str) {
+    let words = text.split(" ")
+    for i in 0..words.len() {
+        let word = words[i].clone()
+        if word.is_empty() { continue }
+        if app.punct_word(word) && toks.len() > 0 {
+            let last = toks[toks.len() - 1].clone()
+            let joined: str = last.text.clone()
+            joined.push(word)
+            let _ = toks.pop() catch { std.NotFound => app.Tok { kind: "t", text: "", target: "", resolved: true } }
+            toks.push(app.Tok { kind: last.kind, text: joined, target: last.target, resolved: last.resolved })
+            continue
+        }
+        toks.push(app.Tok { kind: "t", text: word, target: "", resolved: true })
+    }
+}
+
+priv fn tokenize(s: app.State, line: str) -> Vec<app.Tok> {
+    let toks: Vec<app.Tok> = []
+    let rest = line.clone()
+    while true {
+        let wiki = app.find_wiki(rest)
+        let tag = app.find_tag(rest)
+        let .Some(at) = app.earlier(wiki, tag) else {
+            app.push_words(mut toks, rest)
+            break
+        }
+        if at > 0 { app.push_words(mut toks, rest[0..at].clone()) }
+        if wiki is .Some(w) && w == at {
+            let .Some(close) = app.find_close(rest, at) else {
+                app.push_words(mut toks, rest[at..rest.len()].clone())
+                break
+            }
+            let inner = rest[at + 2..close].clone()
+            let parsed = vault.links("[[$inner]]")
+            let target = if parsed.len() > 0 { parsed[0].target.clone() } else { inner.clone() }
+            let label = if parsed.len() > 0 { vault.display_of(parsed[0].clone()) } else { inner.clone() }
+            let dest = s.ix.resolve(app.active_path(s), target)
+            let chip = if dest is .Some(_) { label } else {
+                let miss: str = label.clone()
+                miss.push(" ?")
+                miss
+            }
+            toks.push(app.Tok { kind: "w", text: chip, target: target, resolved: dest is .Some(_) })
+            rest = rest[close + 2..rest.len()].clone()
+        } else {
+            let end = app.tag_end(rest, at)
+            toks.push(app.Tok { kind: "g", text: rest[at..end].clone(), target: "", resolved: true })
+            rest = rest[end..rest.len()].clone()
+        }
+    }
+    toks
+}
+
+priv fn tok_width(mut v: ui.View<app.Msg>, tok: app.Tok, font: ui.Font) -> f32 {
+    let extra: f32 = if tok.kind == "w" { 8.0 } else { app.ink_width(mut v, " ", font) }
+    app.ink_width(mut v, tok.text, font) + extra
+}
+
+priv fn draw_flow(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, line: str) {
+    let toks = app.tokenize(s, line)
+    if toks.len() == 0 { return }
+    let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+    let max_w = app.reading_width(s, mut v)
+    let space_w = v.measure_text(" ", font)
+    let gap = if space_w > 0.0 { space_w } else { 4.0 }
+    let starts: Vec<u64> = [0]
+    let used: f32 = 0.0
+    for n in 0..toks.len() {
+        let tw = app.tok_width(mut v, toks[n].clone(), font)
+        let extra = if used <= 0.0 { tw } else { gap + tw }
+        if used > 0.0 && used + extra > max_w {
+            starts.push(n)
+            used = tw
+        } else {
+            used += extra
+        }
+    }
+    starts.push(toks.len())
+    let block: str = "fl"
+    std.text.push_u64(mut block, i)
+    v.col(block, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        for r in 0..starts.len() - 1 {
+            let row: str = block.clone()
+            row.push("-")
+            std.text.push_u64(mut row, r)
+            v.row(row, ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                for n in starts[r]..starts[r + 1] {
+                    app.draw_tok(mut v, t, i, n, toks[n].clone())
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_tok(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, n: u64, tok: app.Tok) {
+    let key: str = if tok.kind == "w" { "w" } else if tok.kind == "g" { "tg" } else { "t" }
+    std.text.push_u64(mut key, i)
+    key.push("-")
+    std.text.push_u64(mut key, n)
+    if tok.kind == "w" {
+        let st = v.style(ui.Style {
+            color: .Some(if tok.resolved { t.accent } else { t.muted })
+            hover_color: .Some(t.text)
+            bg: .Some(t.bg)
+            hover_bg: .Some(t.accent.with_alpha(0.12))
+            pressed_bg: .Some(t.accent.with_alpha(0.22))
+            radius: 3.0
+            pad: ui.Insets.xy(2.0, 1.0)
+            font: ui.Font.sized(15.0, ui.FACE_REGULAR)
+        })
+        v.button_styled(key, tok.text, st, app.Msg.Follow { target: tok.target.clone() })
+        return
+    }
+    if tok.kind == "g" {
+        let st = v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) })
+        let shown: str = tok.text.clone()
+        shown.push(" ")
+        v.text(key, shown, st)
+        return
+    }
+    let st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR), color: .Some(t.text) })
+    let shown: str = tok.text.clone()
+    shown.push(" ")
+    v.text(key, shown, st)
+}
+
+priv fn earlier(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    if a is .Some(x) && b is .Some(y) {
+        return .Some(if x < y { x } else { y })
+    }
+    if a is .Some(x) { return .Some(x) }
+    b
+}
+
+priv fn find_tag(s: str) -> Option<u64> {
+    let bytes: [u8] = s
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == 35 && app.tag_starts(bytes, i) {
+            let end = app.tag_end(s, i)
+            if end > i + 1 { return .Some(i) }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn tag_starts(bytes: [u8], i: u64) -> bool {
+    if i == 0 { return true }
+    !app.tag_byte(bytes[i - 1])
+}
+
+priv fn tag_end(s: str, at: u64) -> u64 {
+    let bytes: [u8] = s
+    let j = at + 1
+    while j < bytes.len() && app.tag_byte(bytes[j]) { j += 1 }
+    j
+}
+
+priv fn tag_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 47
+}
+
+priv fn draw_task(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, line: str) {
+    let checked = line.starts_with("[x] ")
+    let rest = line[4..line.len()].clone()
+    let key: str = "task"
+    std.text.push_u64(mut key, i)
+    let icon_key: str = "task-ic"
+    std.text.push_u64(mut icon_key, i)
+    v.row(key, ui.Box { w: .Fill, gap: 8.0, align: .Start, pad: ui.Insets { left: 4.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
+        app.icon(mut v, icon_key, if checked { .Check } else { .Box }, if checked { t.accent } else { t.muted })
+        v.col("task-body", ui.Box { w: .Fill }) { mut v =>
+            if checked {
+                let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
+                app.draw_wrapped(mut v, "task-txt", app.wrap_px(s, mut v, rest, ui.Font.sized(15.0, ui.FACE_REGULAR)), muted)
+            } else {
+                app.draw_inline_line(s, mut v, t, i, rest)
+            }
+        }
+    }
+}
+
+priv fn draw_table(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, text: str) {
+    let key: str = "tb"
+    std.text.push_u64(mut key, i)
+    v.col(key, ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+        let lines = text.lines()
+        let header = true
+        for r in 0..lines.len() {
+            let line = lines[r].clone()
+            if app.table_rule(line) { continue }
+            let cells = app.table_cells(line)
+            if cells.len() == 0 { continue }
+            let row: str = "tr"
+            std.text.push_u64(mut row, i)
+            row.push("-")
+            std.text.push_u64(mut row, r)
+            v.row(row, ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                for c in 0..cells.len() {
+                    let cell_key: str = row.clone()
+                    cell_key.push("-")
+                    std.text.push_u64(mut cell_key, c)
+                    let face = if header { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+                    let st = v.style(ui.Style { font: ui.Font.sized(14.0, face), color: .Some(if header { t.text } else { t.muted }) })
+                    v.text_box(cell_key, cells[c].clone(), .Fill, .Hug, st)
+                }
+            }
+            if header {
+                let rule: str = "th"
+                std.text.push_u64(mut rule, i)
+                v.rect(rule, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+            }
+            header = false
+        }
+    }
+}
+
+priv fn table_cells(line: str) -> Vec<str> {
+    let parts = line.trim().split("|")
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        let cell = parts[i].trim()
+        if i == 0 && cell.is_empty() { continue }
+        if i + 1 == parts.len() && cell.is_empty() { continue }
+        out.push(cell)
+    }
+    out
+}
+
+priv fn table_rule(line: str) -> bool {
+    let cells = app.table_cells(line)
+    if cells.len() == 0 { return false }
+    for cell in cells {
+        let bytes: [u8] = cell
+        if bytes.len() == 0 { return false }
+        for b in bytes {
+            if b != 45 && b != 58 && b != 32 { return false }
+        }
+    }
+    true
+}
+
+priv fn find_wiki(s: str) -> Option<u64> {
+    try { .Some(s.find("[[")?) } catch { std.NotFound => .None }
+}
+
+priv fn find_close(s: str, at: u64) -> Option<u64> {
+    let tail = s[at..s.len()]
+    try {
+        let rel = tail.find("]]")?
+        .Some(at + rel)
+    } catch { std.NotFound => .None }
+}
+
+priv fn draw_code(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, lang: str, code: str) {
+    let box = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(8.0), color: .Some(t.text) })
+    let key: str = "code"
+    std.text.push_u64(mut key, i)
+    v.col(key, ui.Box { style: box, gap: 2.0 }) { mut v =>
+        if !lang.is_empty() { v.label(lang) }
+        let lexer = syntax.start(if lang.is_empty() { "text" } else { lang.clone() })
+        let lines = code.lines()
+        for n in 0..lines.len() {
+            if n == 0 { continue }
+            let line = lines[n].clone()
+            let spans: Vec<syntax.Span> = []
+            syntax.lex_line(mut lexer, line, mut spans)
+            let row: str = "cl"
+            std.text.push_u64(mut row, n)
+            v.text_box(row, line, .Fill, .Hug, app.ink(mut v, t))
+        }
+    }
+}
+
+priv fn draw_right(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(8.0) })
+    if !s.show_right { return }
+    v.col("right", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
+        v.row("bl-row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.text("bl", "Backlinks", app.ink(mut v, t))
+            app.icon_button(mut v, t, "hide-right", "ic-hide-right", .Right, "Hide backlinks", .ToggleRight)
+        }
+        let path = app.active_path(s)
+        if !path.is_empty() {
+            let backs = s.ix.backlinks(path)
+            if backs.len() == 0 {
+                let muted = v.style(ui.Style { color: .Some(t.muted) })
+                v.label_styled("No backlinks", muted)
+            }
+            for src in backs {
+                let st = app.chip(mut v, t, false)
+                v.row(src.clone(), ui.Box { gap: 6.0, align: .Center, w: .Fill, style: st }) { mut v =>
+                    v.on_click(app.Msg.Open { path: src.clone() })
+                    v.describe_click_label(src)
+                    v.text_box("bl-name", vault.basename(src), .Fill, .Hug, app.ink(mut v, t))
+                }
+            }
+            v.text("ol", "Outline", app.ink(mut v, t))
+            for h in vault.headings(s.source) {
+                let pad_l: f32 = if h.level <= 1 { 4.0 } else { 4.0 + (h.level - 1).to_f32() * 10.0 }
+                let st = app.chip(mut v, t, false)
+                let key: str = "ol-"
+                key.push(h.text)
+                v.row(key, ui.Box { w: .Fill, style: st, pad: ui.Insets { left: pad_l, top: 3.0, right: 6.0, bottom: 3.0 } }) { mut v =>
+                    v.label_styled(h.text, app.ink(mut v, t))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_status(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let bar = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(10.0, 4.0), color: .Some(t.muted) })
+    v.row("status", ui.Box { w: .Fill, style: bar, gap: 12.0, align: .Center }) { mut v =>
+        let words = vault.Index.word_count(s.source)
+        let chars = s.source.len()
+        let backs = s.ix.backlinks(app.active_path(s)).len()
+        let path = app.active_path(s)
+        let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        v.label_styled(if path.is_empty() { s.status } else { path }, muted)
+        v.rect("status-gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
+        v.label_styled("$backs backlinks", muted)
+        v.label_styled("$words words", muted)
+        v.label_styled("$chars characters", muted)
+        if s.dirty { v.label_styled("Unsaved", muted) }
+    }
+}
+
+priv fn draw_graph(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let paths = s.ix.paths()
+    v.canvas("graph", ui.Size { w: 640.0, h: 420.0 }) { mut ctx, _time =>
+        let n = paths.len()
+        if n == 0 { return }
+        let cx: f32 = 320.0
+        let cy: f32 = 210.0
+        let r: f32 = 150.0
+        let stroke = ui.canvas.StrokeStyle { width: 1.5, ink: t.accent }
+        for i in 0..n {
+            let a = (i.to_f32() / n.to_f32()) * 6.283185
+            let x1 = cx + r * std.f32.cos(a)
+            let y1 = cy + r * std.f32.sin(a)
+            for edge in s.ix.outgoing(paths[i]) {
+                if edge.dest is .Some(dest) {
+                    let .Some(j) = app.path_index(paths, dest) else { continue }
+                    let b = (j.to_f32() / n.to_f32()) * 6.283185
+                    let x2 = cx + r * std.f32.cos(b)
+                    let y2 = cy + r * std.f32.sin(b)
+                    ctx.line(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x2, y2), stroke)
+                }
+            }
+            ctx.tri_solid(
+                ui.canvas.Pt.new(x1 - 5.0, y1 - 5.0),
+                ui.canvas.Pt.new(x1 + 5.0, y1 - 5.0),
+                ui.canvas.Pt.new(x1, y1 + 5.0),
+                t.accent,
+                0,
+            )
+        }
+    }
+    v.scroll("graph-labels", ui.Box { h: .Hug }) { mut v =>
+        for p in paths {
+            let icon_key: str = "gic-"
+            icon_key.push(p)
+            let st = app.chip(mut v, t, p == app.active_path(s))
+            v.row(p.clone(), ui.Box { gap: 6.0, align: .Center, style: st }) { mut v =>
+                v.on_click(app.Msg.Open { path: p.clone() })
+                v.describe_click_label(p)
+                app.icon(mut v, icon_key, .File, t.muted)
+                v.text_box("g-name", vault.basename(p), .Hug, .Hug, app.ink(mut v, t))
+            }
+        }
+    }
+}
+
+priv fn path_index(paths: Vec<str>, path: str) -> Option<u64> {
+    for i in 0..paths.len() {
+        if paths[i] == path { return .Some(i) }
+    }
+    .None
+}
+
+priv fn draw_overlay(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let scrim_a: f32 = if s.dark { 0.56 } else { 0.36 }
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 8.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
+    v.stack("overlay-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.HideOverlay)
+        v.col("overlay-center", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.spacer("ov-top", .Fixed { pt: 0.0 }, .Fixed { pt: 72.0 })
+            v.col("overlay", ui.Box { w: .Fixed { pt: 520.0 }, max_w: 520.0, style: panel, gap: 8.0 }) { mut v =>
+                match s.overlay {
+                    .None => {}
+                    .Confirm => {
+                        let deleting = s.status == "Delete note?"
+                        v.label(if deleting { "Delete this note?" } else { "Discard unsaved changes?" })
+                        v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
+                            app.chrome_button(mut v, t, "yes", "ic-yes", if deleting { .Trash } else { .Close }, if deleting { "Delete" } else { "Discard" }, true, .ConfirmYes)
+                            app.chrome_button(mut v, t, "no", "ic-no", .Close, if deleting { "Cancel" } else { "Keep editing" }, false, .ConfirmNo)
+                        }
+                    }
+                    .Switcher => {
+                        v.field("q", "Find or create a note", s.query, app.field_spec(mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
+                        for path in s.ix.switcher(s.query) {
+                            let st = app.chip(mut v, t, false)
+                            let title = vault.basename(path)
+                            let dir = vault.dir_of(path)
+                            v.row(path.clone(), ui.Box { gap: 6.0, align: .Center, w: .Fill, style: st }) { mut v =>
+                                v.on_click(app.Msg.Open { path: path.clone() })
+                                v.describe_click_label(path)
+                                v.col("sw-copy", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                    v.text_box("sw-name", title, .Fill, .Hug, app.ink(mut v, t))
+                                    if !dir.is_empty() {
+                                        let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                                        v.text_box("sw-path", dir, .Fill, .Hug, muted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .Search => {
+                        v.field("q", "Search notes", s.query, app.field_spec(mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
+                        for hit in s.ix.search(s.query) {
+                            let label: str = hit.path.clone()
+                            label.push(": ")
+                            label.push(hit.snippet)
+                            let st = app.chip(mut v, t, false)
+                            v.col(hit.path.clone(), ui.Box { gap: 1.0, w: .Fill, style: st }) { mut v =>
+                                v.on_click(app.Msg.Open { path: hit.path.clone() })
+                                v.describe_click_label(label)
+                                v.text_box("se-name", vault.basename(hit.path), .Fill, .Hug, app.ink(mut v, t))
+                                let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                                v.text_box("se-snip", hit.snippet, .Fill, .Hug, muted)
+                            }
+                        }
+                    }
+                    .Palette => {
+                        v.field("q", "Type a command", s.query, app.field_spec(mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
+                        for name in app.commands(s.query) {
+                            let st = app.chip(mut v, t, false)
+                            v.row(name.clone(), ui.Box { gap: 6.0, align: .Center, w: .Fill, style: st }) { mut v =>
+                                v.on_click(app.Msg.Run { name: name.clone() })
+                                v.describe_click_label(name)
+                                v.text_box("cmd-name", name, .Fill, .Hug, app.ink(mut v, t))
+                            }
+                        }
+                    }
+                }
+                app.chrome_button(mut v, t, "close-ov", "ic-close-ov", .Close, "Close", false, .HideOverlay)
+            }
+            v.spacer("ov-bottom", .Fixed { pt: 0.0 }, .Fill)
+        }
+    }
+}
+
+pub fn commands(query: str) -> Vec<str> {
+    let all: Vec<str> = ["Save", "Toggle mode", "Toggle theme", "Toggle split", "Toggle graph", "Toggle left sidebar", "Toggle right sidebar", "Quick switcher", "Search", "New note", "New folder"]
+    if query.trim().is_empty() { return all }
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let ranked = m.rank_lines(query, all.view_of(), 16, .Fuzzy)
+    let out: Vec<str> = []
+    for r in ranked {
+        if r.index < all.len() { out.push(all[r.index].clone()) }
+    }
+    out
+}

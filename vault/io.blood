@@ -1,0 +1,97 @@
+/// Disk-backed vault load and atomic save. Callers supply `std.sys.Fs`.
+namespace vault
+
+pub enum IoError {
+    UnsafePath
+    Missing
+    Failed
+}
+
+pub fn load(root: str) -> vault.Index needs { std.sys.Fs } fails { vault.IoError } {
+    let notes: Vec<vault.Note> = []
+    let folders: Vec<str> = []
+    vault.walk_dir(root, "", mut notes, mut folders)?
+    let ix = vault.Index.build(move notes)
+    for folder in folders {
+        vault.Index.add_folder(mut ix, folder)
+    }
+    ix
+}
+
+pub fn stamp(root: str) -> str needs { std.sys.Fs } fails { vault.IoError } {
+    let out: str = ""
+    vault.walk_stamp(root, "", mut out)?
+    out
+}
+
+priv fn walk_dir(root: str, rel: str, mut notes: Vec<vault.Note>, mut folders: Vec<str>) -> () needs { std.sys.Fs } fails { vault.IoError } {
+    let dir = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError => fail .Failed }
+    for e in entries {
+        if vault.is_hidden_name(e.name) { continue }
+        let child = vault.join_rel(rel, e.name)
+        if e.kind is .Dir {
+            folders.push(child.clone())
+            vault.walk_dir(root, child, mut notes, mut folders)?
+        } else if e.kind is .File && vault.is_note_path(child) {
+            let full = std.path.join(root, child)
+            let body = try { std.sys.Fs.read_text(full)? } catch {
+                std.sys.IoError => fail .Failed
+                std.Malformed => fail .Failed
+            }
+            notes.push(vault.Note { path: child, body })
+        }
+    }
+}
+
+priv fn walk_stamp(root: str, rel: str, mut out: str) -> () needs { std.sys.Fs } fails { vault.IoError } {
+    let dir = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError => fail .Failed }
+    for e in entries {
+        if vault.is_hidden_name(e.name) { continue }
+        let child = vault.join_rel(rel, e.name)
+        if e.kind is .Dir {
+            out.push("dir:")
+            out.push(child)
+            out.push("\n")
+            vault.walk_stamp(root, child, mut out)?
+        } else if e.kind is .File && vault.is_note_path(child) {
+            let full = std.path.join(root, child)
+            let st = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError => fail .Failed }
+            out.push(child)
+            out.push(":")
+            std.text.push_u64(mut out, st.len)
+            out.push(":")
+            std.text.push_i64(mut out, st.modified.ns)
+            out.push("\n")
+        }
+    }
+}
+
+pub fn save(root: str, rel: str, body: str) -> () needs { std.sys.Fs } fails { vault.IoError } {
+    if !vault.safe_rel(rel) || !vault.is_note_path(rel) { fail .UnsafePath }
+    let full = std.path.join(root, rel)
+    let parent = try { std.path.parent(full)? } catch { NotFound => root.clone() }
+    try { std.sys.Fs.make_dir_all(parent)? } catch { std.sys.IoError => fail .Failed }
+    let bytes: [u8] = body
+    try { std.sys.Fs.write_atomic(full, bytes)? } catch { std.sys.IoError => fail .Failed }
+}
+
+pub fn create(root: str, rel: str, body: str) -> () needs { std.sys.Fs } fails { vault.IoError } {
+    vault.save(root, rel, body)?
+}
+
+pub fn mkdir(root: str, rel: str) -> () needs { std.sys.Fs } fails { vault.IoError } {
+    if !vault.safe_rel(rel) || vault.skip_rel(rel) { fail .UnsafePath }
+    let full = std.path.join(root, rel)
+    try { std.sys.Fs.make_dir_all(full)? } catch { std.sys.IoError => fail .Failed }
+}
+
+pub fn read_note(root: str, rel: str) -> str needs { std.sys.Fs } fails { vault.IoError } {
+    if !vault.safe_rel(rel) { fail .UnsafePath }
+    let full = std.path.join(root, rel)
+    try { std.sys.Fs.read_text(full)? } catch {
+        std.sys.IoError => fail .Missing
+        std.Malformed => fail .Failed
+    }
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "vault"
+    caps: []
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "graph", source: .Blood }
+    ]
+}

@@ -1,0 +1,231 @@
+/// Shared Bloodstone model: vault index, tabs, panes, and overlay state.
+namespace app
+
+@derive(Copy, Eq)
+pub enum Overlay {
+    None
+    Switcher
+    Palette
+    Search
+    Confirm
+}
+
+@derive(Copy, Eq)
+pub enum FsOp {
+    None
+    Create
+    Rename
+    Delete
+    Reload
+    Mkdir
+}
+
+pub enum Msg {
+    Open { path: str }
+    OpenAnyway { path: str }
+    CloseTab { index: u64 }
+    PickTab { index: u64 }
+    ToggleMode
+    ToggleTheme
+    ToggleSplit
+    ToggleGraph
+    ToggleLeft
+    ToggleRight
+    Save
+    Filter { text: str }
+    Query { text: str }
+    PathDraft { text: str }
+    NewName { text: str }
+    Line { index: u64, text: str }
+    Follow { target: str }
+    ShowSwitcher
+    ShowPalette
+    ShowSearch
+    HideOverlay
+    Run { name: str }
+    ConfirmYes
+    ConfirmNo
+    NewNote
+    NewFolder
+    ToggleFolder { path: str }
+    RenameNote
+    DeleteNote
+    AskDelete
+    HostReload { path: str, body: str }
+    HostGone { path: str }
+    SetStatus { text: str }
+    Tick
+    LoadVault { path: str }
+}
+
+pub struct State {
+    pub ix: vault.Index
+    pub vault_root: str
+    pub tabs: Vec<str>
+    pub active: u64
+    pub split: bool
+    pub split_path: str
+    pub reading: bool
+    pub dark: bool
+    pub dirty: bool
+    pub source: str
+    pub filter: str
+    pub overlay: app.Overlay
+    pub query: str
+    pub pending_open: str
+    pub show_graph: bool
+    pub show_left: bool
+    pub show_right: bool
+    pub selected_folder: str
+    pub collapsed: Vec<str>
+    pub status: str
+    pub want_save: bool
+    pub fs_op: app.FsOp
+    pub fs_path: str
+    pub fs_dest: str
+    pub path_draft: str
+    pub new_name: str
+    pub naming: bool
+}
+
+pub fn State.empty() -> app.State {
+    app.State {
+        ix: vault.Index.empty()
+        vault_root: ""
+        tabs: []
+        active: 0
+        split: false
+        split_path: ""
+        reading: true
+        dark: true
+        dirty: false
+        source: ""
+        filter: ""
+        overlay: .None
+        query: ""
+        pending_open: ""
+        show_graph: false
+        show_left: true
+        show_right: true
+        selected_folder: ""
+        collapsed: []
+        status: "No vault"
+        want_save: false
+        fs_op: .None
+        fs_path: ""
+        fs_dest: ""
+        path_draft: ""
+        new_name: "Untitled.md"
+        naming: false
+    }
+}
+
+pub fn State.from_index(root: str, move ix: vault.Index) -> app.State {
+    let s = app.State.empty()
+    s.vault_root = root.clone()
+    s.ix = move ix
+    s.status = "Ready"
+    if s.ix.notes.len() > 0 {
+        app.open_now(mut s, s.ix.notes[0].path.clone())
+    }
+    s
+}
+
+pub fn active_path(s: app.State) -> str {
+    if s.tabs.len() == 0 || s.active >= s.tabs.len() { return "" }
+    s.tabs[s.active].clone()
+}
+
+pub fn lines_of(source: str) -> Vec<str> {
+    if source.is_empty() { return [""] }
+    let lines = source.lines()
+    if source.ends_with("\n") {
+        let out = lines
+        out.push("")
+        return out
+    }
+    lines
+}
+
+pub fn join_lines(lines: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+pub fn replace_line(source: str, index: u64, text: str) -> str {
+    let lines = app.lines_of(source)
+    if index >= lines.len() { return source.clone() }
+    lines[index] = text.clone()
+    app.join_lines(lines)
+}
+
+pub fn visible_paths(s: app.State) -> Vec<str> {
+    let q = vault.fold(s.filter.trim())
+    let out: Vec<str> = []
+    for n in s.ix.notes {
+        if q.is_empty() || vault.fold(n.path).contains(q) { out.push(n.path.clone()) }
+    }
+    out
+}
+
+pub fn open_now(mut s: app.State, path: str) {
+    let .Some(note) = s.ix.note(path) else {
+        s.status = "Missing note"
+        return
+    }
+    let found: bool = false
+    for i in 0..s.tabs.len() {
+        if s.tabs[i] == path {
+            s.active = i
+            found = true
+        }
+    }
+    if !found {
+        s.tabs.push(path.clone())
+        s.active = s.tabs.len() - 1
+    }
+    s.source = note.body.clone()
+    s.dirty = false
+    s.reading = true
+    s.show_graph = false
+    s.selected_folder = vault.dir_of(path)
+    s.status = path.clone()
+}
+
+pub fn visible_tree(s: app.State) -> Vec<vault.TreeRow> {
+    s.ix.tree(s.collapsed, s.filter)
+}
+
+pub fn note_path_for(s: app.State, name: str) -> str {
+    let raw = name.trim()
+    if raw.contains("/") { return vault.with_md(raw) }
+    vault.with_md(vault.join_rel(s.selected_folder, raw))
+}
+
+pub fn folder_path_for(s: app.State, name: str) -> str {
+    let raw = name.trim()
+    let cleaned = if raw.ends_with(".md") {
+        let n = raw.len()
+        if n >= 3 { raw[0..n - 3].clone() } else { raw.clone() }
+    } else { raw.clone() }
+    if cleaned.contains("/") { cleaned } else { vault.join_rel(s.selected_folder, cleaned) }
+}
+
+pub fn request_open(mut s: app.State, path: str) {
+    if s.dirty && app.active_path(s) != path {
+        s.pending_open = path.clone()
+        s.overlay = .Confirm
+        return
+    }
+    app.open_now(mut s, path)
+}
+
+pub fn sync_source(mut s: app.State) {
+    let path = app.active_path(s)
+    if path.is_empty() { return }
+    s.ix.upsert(path, s.source.clone())
+}

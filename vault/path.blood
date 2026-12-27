@@ -1,0 +1,87 @@
+/// Vault-relative POSIX paths, hidden-folder skips, and note detection.
+namespace vault
+
+pub fn is_hidden_name(name: str) -> bool {
+    name.starts_with(".")
+}
+
+pub fn is_note_path(rel: str) -> bool {
+    rel.ends_with(".md") && !rel.starts_with(".")
+}
+
+pub fn stem(rel: str) -> str {
+    if rel.ends_with(".md") {
+        let n = rel.len()
+        if n >= 3 { return rel[0..n - 3].clone() }
+    }
+    rel.clone()
+}
+
+pub fn basename(rel: str) -> str {
+    let s = vault.stem(rel)
+    let parts = s.split("/")
+    if parts.len() == 0 { return s }
+    parts[parts.len() - 1].clone()
+}
+
+pub fn parent_dir(rel: str) -> str {
+    try { std.path.parent(rel)? } catch { NotFound => "" }
+}
+
+/// POSIX parent used by the file tree. Vault-root notes and top-level folders yield `""`.
+pub fn dir_of(rel: str) -> str {
+    let parts = rel.split("/")
+    if parts.len() <= 1 { return "" }
+    let out: str = ""
+    for i in 0..parts.len() - 1 {
+        if i > 0 { out.push("/") }
+        out.push(parts[i])
+    }
+    out
+}
+
+pub fn leaf_name(rel: str) -> str {
+    let parts = rel.split("/")
+    if parts.len() == 0 { return rel.clone() }
+    parts[parts.len() - 1].clone()
+}
+
+pub fn fold(s: str) -> str {
+    std.text.ascii_lower_str(s)
+}
+
+pub fn has_dotdot(rel: str) -> bool {
+    for part in rel.split("/") {
+        if part == ".." { return true }
+    }
+    false
+}
+
+/// True when `rel` stays inside the vault: no absolute prefix, no `..`, no empty segments
+/// other than a trailing slash we already reject.
+pub fn safe_rel(rel: str) -> bool {
+    if rel.is_empty() { return false }
+    if rel.starts_with("/") { return false }
+    if vault.has_dotdot(rel) { return false }
+    if rel.contains("\\") { return false }
+    true
+}
+
+pub fn skip_rel(rel: str) -> bool {
+    for part in rel.split("/") {
+        if vault.is_hidden_name(part) { return true }
+    }
+    false
+}
+
+pub fn with_md(target: str) -> str {
+    if target.ends_with(".md") { target.clone() } else {
+        let out: str = target.clone()
+        out.push(".md")
+        out
+    }
+}
+
+pub fn join_rel(dir: str, name: str) -> str {
+    if dir.is_empty() { name.clone() } else { std.path.join(dir, name) }
+}

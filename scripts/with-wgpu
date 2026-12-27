@@ -1,0 +1,10 @@
+#!/bin/sh
+# Overlay user-local wgpu-native v29 and Vulkan headers onto /usr/local so Blood's
+# Linux UI package can find webgpu.h and libwgpu_native.so without sudo.
+set -eu
+prefix="${BLOODSTONE_PREFIX:-$HOME/.local/bloodstone-prefix}"
+if [ ! -f "$prefix/include/webgpu/webgpu.h" ] || [ ! -e "$prefix/lib/libwgpu_native.so" ]; then
+    echo "missing wgpu prefix at $prefix" >&2
+    exit 1
+fi
+exec bwrap --dev-bind / / --bind "$prefix" /usr/local -- "$@"

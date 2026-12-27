@@ -1,0 +1,191 @@
+namespace vault
+
+priv fn sample() -> vault.Index {
+    vault.Index.build([
+        vault.Note { path: "Welcome.md", body: "# Welcome\nSee [[Wikilinks]] and [[Missing Note]].\n#guide\n" },
+        vault.Note { path: "Wikilinks.md", body: "# Wikilinks\n[[Welcome|home]] [[Welcome#Welcome]] [[#Wikilinks]]\n" },
+        vault.Note { path: "Notes/Daily.md", body: "---\ntitle: Daily\n---\n# Daily\n[[Notes/Daily]] [[Welcome]]\n" },
+        vault.Note { path: "Notes/Welcome.md", body: "# Nested\nA second Welcome basename.\n" },
+    ])
+}
+
+test "wikilink parser reads targets, aliases, headings, and embeds" {
+    let found = vault.links("See [[Note|alias]] and ![[Pic]] and [[#Head]] and [[A#B]].")
+    assert found.len() == 4
+    assert found[0].target == "Note"
+    assert found[0].alias == "alias"
+    assert found[1].embed
+    assert found[1].target == "Pic"
+    assert found[2].target == ""
+    assert found[2].heading == "Head"
+    assert found[3].target == "A"
+    assert found[3].heading == "B"
+}
+
+test "frontmatter and tags are collected" {
+    let body = "---\ntitle: Daily\n---\n# Daily\n#start and #deep/tag\n"
+    assert vault.frontmatter(body) is .Some(block) && block.contains("title: Daily")
+    let tags = vault.tags(body)
+    assert tags.contains("start")
+    assert tags.contains("deep/tag")
+}
+
+test "basename links resolve, aliases keep destinations, missing stay unresolved" {
+    let ix = vault.sample()
+    assert ix.resolve("Wikilinks.md", "Welcome") is .Some(p) && (p == "Welcome.md" || p == "Notes/Welcome.md")
+    assert ix.resolve("Wikilinks.md", "Welcome.md") is .Some(_)
+    assert ix.resolve("Welcome.md", "Missing Note") is .None
+    assert ix.resolve("Notes/Daily.md", "Notes/Daily") is .Some(p) && p == "Notes/Daily.md"
+    assert ix.resolve("Wikilinks.md", "") is .Some(p) && p == "Wikilinks.md"
+}
+
+test "same-folder basename wins when two notes share a name" {
+    let ix = vault.sample()
+    assert ix.resolve("Notes/Daily.md", "Welcome") is .Some(p) && p == "Notes/Welcome.md"
+    assert ix.resolve("Wikilinks.md", "Welcome") is .Some(p) && p == "Welcome.md"
+}
+
+test "backlinks list notes that point at a destination" {
+    let ix = vault.sample()
+    let back = ix.backlinks("Welcome.md")
+    assert back.contains("Wikilinks.md")
+    assert ix.backlinks("Notes/Welcome.md").contains("Notes/Daily.md")
+    let missing = ix.outgoing("Welcome.md")
+    let unresolved: bool = false
+    for r in missing {
+        if r.link.target == "Missing Note" { unresolved = r.dest is .None }
+    }
+    assert unresolved
+}
+
+test "search finds note bodies and paths" {
+    let ix = vault.sample()
+    let hits = ix.search("wikilinks")
+    assert hits.len() > 0
+    let paths = ix.search("Daily")
+    assert paths.len() > 0
+}
+
+test "quick switcher ranks note names" {
+    let ix = vault.sample()
+    let ranked = ix.switcher("wiki")
+    assert ranked.len() > 0
+    assert ranked[0].contains("Wikilinks")
+}
+
+test "headings come from the Markdown event stream" {
+    let hs = vault.headings("# Welcome\n\n## Next\n")
+    assert hs.len() == 2
+    assert hs[0].text.contains("Welcome")
+    assert hs[1].level == 2
+    let framed = vault.headings("---\ntitle: Daily\n---\n\n# Daily\n")
+    assert framed.len() == 1
+    assert framed[0].text.contains("Daily")
+}
+
+test "unsafe relative paths are rejected" {
+    assert !vault.safe_rel("../secret.md")
+    assert !vault.safe_rel("/etc/passwd")
+    assert vault.safe_rel("Notes/Daily.md")
+    assert vault.skip_rel(".obsidian/app.json")
+}
+
+test "atomic save round-trips a note and leaves the previous file intact on a bad path" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/vault")?
+        vault.save("/vault", "Welcome.md", "one")?
+        assert vault.read_note("/vault", "Welcome.md")? == "one"
+        vault.save("/vault", "Welcome.md", "two")?
+        assert vault.read_note("/vault", "Welcome.md")? == "two"
+        let bad: bool = false
+        try { vault.save("/vault", "../x.md", "no")? } catch { vault.IoError.UnsafePath => bad = true, vault.IoError.Failed => bad = true, vault.IoError.Missing => bad = true }
+        assert bad
+        assert vault.read_note("/vault", "Welcome.md")? == "two"
+        let ix = vault.load("/vault")?
+        assert ix.note("Welcome.md") is .Some(n) && n.body == "two"
+    }
+}
+
+test "load skips hidden folders" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/vault/.obsidian")?
+        std.sys.Fs.make_dir_all("/vault/Notes")?
+        std.sys.write_text("/vault/Welcome.md", "hi")?
+        std.sys.write_text("/vault/.obsidian/app.md", "no")?
+        std.sys.write_text("/vault/Notes/Daily.md", "day")?
+        let ix = vault.load("/vault")?
+        assert ix.note("Welcome.md") is .Some(_)
+        assert ix.note("Notes/Daily.md") is .Some(_)
+        assert ix.note(".obsidian/app.md") is .None
+        assert ix.folders.contains("Notes")
+    }
+}
+
+test "file tree nests notes under folders and can collapse them" {
+    let ix = vault.sample()
+    let rows = ix.tree([], "")
+    let seen_folder: bool = false
+    let nested: bool = false
+    for row in rows {
+        if row.kind is .Folder && row.path == "Notes" { seen_folder = true }
+        if row.kind is .Note && row.path == "Notes/Daily.md" {
+            nested = row.depth == 1 && row.name == "Daily"
+        }
+        if row.kind is .Note && row.path == "Welcome.md" {
+            assert row.depth == 0
+            assert row.name == "Welcome"
+        }
+    }
+    assert seen_folder
+    assert nested
+    let closed = ix.tree(["Notes"], "")
+    let hidden: bool = true
+    for row in closed {
+        if row.path == "Notes/Daily.md" { hidden = false }
+        if row.path == "Notes" { assert !row.open }
+    }
+    assert hidden
+}
+
+test "empty folders stay in the tree" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/vault/Inbox")?
+        std.sys.write_text("/vault/Welcome.md", "hi")?
+        let ix = vault.load("/vault")?
+        assert ix.folders.contains("Inbox")
+        let rows = ix.tree([], "")
+        let found: bool = false
+        for row in rows {
+            if row.kind is .Folder && row.path == "Inbox" { found = true }
+        }
+        assert found
+        vault.mkdir("/vault", "Projects")?
+        let again = vault.load("/vault")?
+        assert again.folders.contains("Projects")
+    }
+}
+
+test "tree filter keeps matching notes and their parent folders" {
+    let ix = vault.sample()
+    let rows = ix.tree([], "daily")
+    let folder: bool = false
+    let note: bool = false
+    let welcome: bool = false
+    for row in rows {
+        if row.path == "Notes" { folder = true }
+        if row.path == "Notes/Daily.md" { note = true }
+        if row.path == "Welcome.md" { welcome = true }
+    }
+    assert folder && note && !welcome
+}
+
+test "word count ignores runs of whitespace" {
+    assert vault.Index.word_count("one  two\nthree") == 3
+}
+
+test "note graph contains resolved undirected edges" {
+    let ix = vault.sample()
+    let g = ix.graph()?
+    assert g.node_count() == 4
+    assert g.edge_count() >= 2
+}

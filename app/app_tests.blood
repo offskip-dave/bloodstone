@@ -1,0 +1,164 @@
+namespace app
+
+priv fn sample_state() -> app.State {
+    app.State.from_index("/vault", vault.Index.build([
+        vault.Note { path: "Welcome.md", body: "# Welcome\nSee [[Wikilinks]].\n" },
+        vault.Note { path: "Wikilinks.md", body: "# Wikilinks\nBack to [[Welcome]].\n" },
+    ]))
+}
+
+priv fn send(mut s: app.State, move msg: app.Msg) {
+    let cmds = ui.Cmds.new()
+    app.on(mut s, move msg, mut cmds)
+}
+
+test "opening a tree note fills a tab and source" {
+    let s = app.sample_state()
+    app.send(mut s, .Open { path: "Wikilinks.md" })
+    assert app.active_path(s) == "Wikilinks.md"
+    assert s.tabs.contains("Wikilinks.md")
+    assert s.source.contains("Wikilinks")
+}
+
+test "tab switching changes the active note" {
+    let s = app.sample_state()
+    app.send(mut s, .Open { path: "Wikilinks.md" })
+    app.send(mut s, .PickTab { index: 0 })
+    assert app.active_path(s) == "Welcome.md"
+}
+
+test "mode toggle switches reading and source" {
+    let s = app.sample_state()
+    assert s.reading
+    app.send(mut s, .ToggleMode)
+    assert !s.reading
+    app.send(mut s, .ToggleMode)
+    assert s.reading
+}
+
+test "unsaved edits block a silent tab change" {
+    let s = app.sample_state()
+    app.send(mut s, .ToggleMode)
+    app.send(mut s, .Line { index: 0, text: "# Changed" })
+    assert s.dirty
+    app.send(mut s, .Open { path: "Wikilinks.md" })
+    assert s.overlay is .Confirm
+    assert app.active_path(s) == "Welcome.md"
+    app.send(mut s, .ConfirmYes)
+    assert app.active_path(s) == "Wikilinks.md"
+}
+
+test "following a wikilink opens the destination" {
+    let s = app.sample_state()
+    app.send(mut s, .Follow { target: "Wikilinks" })
+    assert app.active_path(s) == "Wikilinks.md"
+}
+
+test "search and switcher overlays list notes" {
+    let s = app.sample_state()
+    app.send(mut s, .ShowSearch)
+    app.send(mut s, .Query { text: "Welcome" })
+    assert s.ix.search(s.query).len() > 0
+    app.send(mut s, .ShowSwitcher)
+    assert s.ix.switcher("wiki").len() > 0
+}
+
+test "split and graph toggles flip workspace views" {
+    let s = app.sample_state()
+    app.send(mut s, .ToggleSplit)
+    assert s.split
+    app.send(mut s, .ToggleGraph)
+    assert s.show_graph
+}
+
+test "file tree groups notes under folders" {
+    let s = app.State.from_index("/vault", vault.Index.build([
+        vault.Note { path: "Welcome.md", body: "# Welcome\n" },
+        vault.Note { path: "Notes/Daily.md", body: "# Daily\n" },
+    ]))
+    let rows = app.visible_tree(s)
+    let folder: bool = false
+    let nested: bool = false
+    for row in rows {
+        if row.kind is .Folder && row.path == "Notes" { folder = true }
+        if row.path == "Notes/Daily.md" { nested = row.depth == 1 && row.name == "Daily" }
+    }
+    assert folder && nested
+    app.send(mut s, .ToggleFolder { path: "Notes" })
+    let closed = app.visible_tree(s)
+    let hidden: bool = true
+    for row in closed {
+        if row.path == "Notes/Daily.md" { hidden = false }
+    }
+    assert hidden
+    assert s.selected_folder == "Notes"
+}
+
+test "new notes and folders land in the selected folder" {
+    let s = app.State.from_index("/vault", vault.Index.build([
+        vault.Note { path: "Notes/Daily.md", body: "# Daily\n" },
+    ]))
+    app.send(mut s, .ToggleFolder { path: "Notes" })
+    app.send(mut s, .NewName { text: "Idea.md" })
+    app.send(mut s, .NewNote)
+    assert s.ix.note("Notes/Idea.md") is .Some(_)
+    app.send(mut s, .NewName { text: "Inbox" })
+    app.send(mut s, .NewFolder)
+    assert s.ix.folders.contains("Notes/Inbox")
+    assert s.selected_folder == "Notes/Inbox"
+}
+
+test "new note without a custom name creates Untitled" {
+    let s = app.sample_state()
+    app.send(mut s, .NewNote)
+    assert s.ix.note("Untitled.md") is .Some(_)
+    app.send(mut s, .NewNote)
+    assert s.ix.note("Untitled 1.md") is .Some(_)
+}
+
+test "rename reveals the name field before applying" {
+    let s = app.sample_state()
+    app.send(mut s, .RenameNote)
+    assert s.naming
+    assert s.new_name == "Welcome"
+    app.send(mut s, .NewName { text: "Start.md" })
+    app.send(mut s, .RenameNote)
+    assert !s.naming
+    assert app.active_path(s) == "Start.md"
+}
+
+test "sidebar toggles collapse and expand the side panes" {
+    let s = app.sample_state()
+    assert s.show_left && s.show_right
+    app.send(mut s, .ToggleLeft)
+    app.send(mut s, .ToggleRight)
+    assert !s.show_left && !s.show_right
+    app.send(mut s, .ToggleLeft)
+    app.send(mut s, .ToggleRight)
+    assert s.show_left && s.show_right
+}
+
+test "headless draw builds the shell" {
+    let w = ui.Scene.open<app.Msg>(64, 960.0, 640.0)
+    let sh = ui.Window.headless(.Dark)
+    let s = app.sample_state()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .ToggleMode)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .Open { path: "Wikilinks.md" })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .ToggleLeft)
+    app.send(mut s, .ToggleRight)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .ShowPalette)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    assert app.active_path(s) == "Wikilinks.md"
+    assert s.source.contains("Wikilinks")
+    assert !s.show_left && !s.show_right
+    assert s.overlay is .Palette
+}
+
+test "reading title prefers the first heading" {
+    assert reading_title("Welcome.md", "# Welcome to Bloodstone\nBody\n") == "Welcome to Bloodstone"
+    assert reading_title("Notes/Daily.md", "Just a paragraph\n") == "Daily"
+}

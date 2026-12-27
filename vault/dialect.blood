@@ -1,0 +1,187 @@
+/// Obsidian-style wikilinks, tags, YAML frontmatter, and ATX headings.
+namespace vault
+
+pub struct Link {
+    pub raw: str
+    pub target: str
+    pub alias: str
+    pub heading: str
+    pub embed: bool
+}
+
+pub struct Heading {
+    pub level: u64
+    pub text: str
+}
+
+pub fn frontmatter(body: str) -> Option<str> {
+    if !body.starts_with("---\n") && body != "---" { return .None }
+    let lines = body.lines()
+    if lines.len() < 2 { return .None }
+    if lines[0] != "---" { return .None }
+    let block: str = ""
+    for i in 1..lines.len() {
+        if lines[i] == "---" { return .Some(block) }
+        if i > 1 { block.push("\n") }
+        block.push(lines[i])
+    }
+    .None
+}
+
+pub fn body_without_frontmatter(body: str) -> str {
+    if vault.frontmatter(body) is .None { return body.clone() }
+    let lines = body.lines()
+    let out: str = ""
+    let started: bool = false
+    for i in 1..lines.len() {
+        if !started {
+            if lines[i] == "---" { started = true }
+            continue
+        }
+        if !out.is_empty() { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+priv fn skip_fence_line(line: str, mut in_fence: bool) -> bool {
+    let t = line.trim()
+    if t.starts_with("```") {
+        in_fence = !in_fence
+        return true
+    }
+    in_fence
+}
+
+pub fn links(body: str) -> Vec<vault.Link> {
+    let out: Vec<vault.Link> = []
+    let in_fence: bool = false
+    for line in body.lines() {
+        if vault.skip_fence_line(line, mut in_fence) { continue }
+        vault.scan_links(line, mut out)
+    }
+    out
+}
+
+priv fn scan_links(line: str, mut out: Vec<vault.Link>) {
+    let bytes: [u8] = line
+    let i: u64 = 0
+    while i < bytes.len() {
+        let embed = i + 2 < bytes.len() && bytes[i] == 33 && bytes[i + 1] == 91 && bytes[i + 2] == 91
+        let wiki = i + 1 < bytes.len() && bytes[i] == 91 && bytes[i + 1] == 91
+        if !embed && !wiki {
+            i += 1
+            continue
+        }
+        let start = if embed { i + 3 } else { i + 2 }
+        let .Some(close) = vault.find_close(bytes, start) else {
+            i += 1
+            continue
+        }
+        let inner = line[start..close].clone()
+        let raw = line[i..close + 2].clone()
+        out.push(vault.parse_inner(inner, embed, raw))
+        i = close + 2
+    }
+}
+
+priv fn find_close(bytes: [u8], start: u64) -> Option<u64> {
+    let i = start
+    while i + 1 < bytes.len() {
+        if bytes[i] == 93 && bytes[i + 1] == 93 { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn find_opt(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.find(needle)?) } catch { std.NotFound => .None }
+}
+
+priv fn parse_inner(inner: str, embed: bool, raw: str) -> vault.Link {
+    let alias: str = ""
+    let rest = inner.clone()
+    if vault.find_opt(inner, "|") is .Some(at) {
+        rest = inner[0..at].clone()
+        alias = inner[at + 1..inner.len()].trim().clone()
+    }
+    let heading: str = ""
+    let target = rest.trim()
+    if vault.find_opt(rest, "#") is .Some(at) {
+        target = rest[0..at].trim().clone()
+        heading = rest[at + 1..rest.len()].trim().clone()
+    }
+    vault.Link { raw: raw.clone(), target, alias, heading, embed }
+}
+
+pub fn tags(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_fence: bool = false
+    for line in body.lines() {
+        if vault.skip_fence_line(line, mut in_fence) { continue }
+        vault.scan_tags(line, mut out)
+    }
+    out
+}
+
+priv fn scan_tags(line: str, mut out: Vec<str>) {
+    let bytes: [u8] = line
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] != 35 {
+            i += 1
+            continue
+        }
+        if i > 0 {
+            let prev = bytes[i - 1]
+            if vault.tag_char(prev) {
+                i += 1
+                continue
+            }
+        }
+        let start = i + 1
+        let j = start
+        while j < bytes.len() && vault.tag_char(bytes[j]) { j += 1 }
+        if j > start {
+            let tag = line[start..j].clone()
+            if !out.contains(tag) { out.push(tag) }
+        }
+        i = j
+    }
+}
+
+priv fn tag_char(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 47
+}
+
+pub fn headings(body: str) -> Vec<vault.Heading> {
+    let out: Vec<vault.Heading> = []
+    let src = vault.body_without_frontmatter(body)
+    md.parse_events(src, .Gfm) { batch, mut _inlines =>
+        for ev in batch.events {
+            if ev is .Heading { level, text } {
+                let slice = text.slice(batch.text)
+                let label = try { std.text.from_utf8_slice(slice)? } catch { std.Malformed => "" }
+                out.push(vault.Heading { level, text: label })
+            }
+        }
+    }
+    out
+}
+
+pub fn display_of(link: vault.Link) -> str {
+    if !link.alias.is_empty() { return link.alias.clone() }
+    if !link.target.is_empty() && !link.heading.is_empty() {
+        let out: str = link.target.clone()
+        out.push("#")
+        out.push(link.heading)
+        return out
+    }
+    if !link.target.is_empty() { return link.target.clone() }
+    if !link.heading.is_empty() {
+        let out: str = "#"
+        out.push(link.heading)
+        return out
+    }
+    link.raw.clone()
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+prefix="$HOME/.local/wgpu-native"
+vulkan="$HOME/.local/vulkan-headers"
+exec clang -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -I"$vulkan/include" -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" "$@"

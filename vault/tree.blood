@@ -1,0 +1,107 @@
+/// Nested folder/file rows for the vault explorer.
+namespace vault
+
+@derive(Copy, Eq)
+pub enum TreeKind {
+    Folder
+    Note
+}
+
+pub struct TreeRow {
+    pub kind: vault.TreeKind
+    pub path: str
+    pub name: str
+    pub depth: u64
+    pub open: bool
+}
+
+pub fn Index.tree(ix: vault.Index, collapsed: Vec<str>, filter: str) -> Vec<vault.TreeRow> {
+    let out: Vec<vault.TreeRow> = []
+    let q = vault.fold(filter.trim())
+    vault.emit_tree(ix, "", 0, collapsed, q, mut out)
+    out
+}
+
+priv fn collapsed_has(collapsed: Vec<str>, path: str) -> bool {
+    for p in collapsed {
+        if p == path { return true }
+    }
+    false
+}
+
+priv fn note_matches(path: str, q: str) -> bool {
+    q.is_empty() || vault.fold(path).contains(q)
+}
+
+priv fn folder_matches(ix: vault.Index, folder: str, q: str) -> bool {
+    if q.is_empty() { return true }
+    if vault.fold(folder).contains(q) { return true }
+    for n in ix.notes {
+        if vault.note_matches(n.path, q) && vault.under_folder(n.path, folder) { return true }
+    }
+    for child in ix.folders {
+        if child != folder && vault.under_folder(child, folder) && vault.fold(child).contains(q) { return true }
+    }
+    false
+}
+
+priv fn under_folder(path: str, folder: str) -> bool {
+    if folder.is_empty() { return true }
+    if path == folder { return true }
+    let prefix: str = folder.clone()
+    prefix.push("/")
+    path.starts_with(prefix)
+}
+
+priv fn child_folders(ix: vault.Index, parent: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for folder in ix.folders {
+        if vault.dir_of(folder) == parent { names.push(folder.clone()) }
+    }
+    names.sort_by { a, b =>
+        let fa = vault.fold(vault.leaf_name(a))
+        let fb = vault.fold(vault.leaf_name(b))
+        if fa < fb { .Less } else if fa > fb { .Greater } else { .Equal }
+    }
+    names
+}
+
+priv fn child_notes(ix: vault.Index, parent: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for n in ix.notes {
+        if vault.dir_of(n.path) == parent { names.push(n.path.clone()) }
+    }
+    names.sort_by { a, b =>
+        let fa = vault.fold(vault.basename(a))
+        let fb = vault.fold(vault.basename(b))
+        if fa < fb { .Less } else if fa > fb { .Greater } else { .Equal }
+    }
+    names
+}
+
+priv fn emit_tree(ix: vault.Index, parent: str, depth: u64, collapsed: Vec<str>, q: str, mut out: Vec<vault.TreeRow>) {
+    for folder in vault.child_folders(ix, parent) {
+        if !vault.folder_matches(ix, folder, q) { continue }
+        let open = !q.is_empty() || !vault.collapsed_has(collapsed, folder)
+        out.push(vault.TreeRow {
+            kind: .Folder
+            path: folder.clone()
+            name: vault.leaf_name(folder)
+            depth
+            open
+        })
+        if open {
+            vault.emit_tree(ix, folder, depth + 1, collapsed, q, mut out)
+        }
+    }
+    for path in vault.child_notes(ix, parent) {
+        if !vault.note_matches(path, q) { continue }
+        out.push(vault.TreeRow {
+            kind: .Note
+            path: path.clone()
+            name: vault.basename(path)
+            depth
+            open: false
+        })
+    }
+}
