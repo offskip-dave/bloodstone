@@ -19,6 +19,9 @@ pub fn on(mut s: app.State, move msg: app.Msg, mut _cmds: ui.Cmds<app.Msg>) {
         .ToggleMode => {
             if !s.reading { app.sync_source(mut s) }
             s.reading = !s.reading
+            s.vim_insert = false
+            s.vim_cmd = false
+            s.vim_pending = ""
         }
         .ToggleTheme => {
             s.dark = !s.dark
@@ -168,6 +171,36 @@ pub fn on(mut s: app.State, move msg: app.Msg, mut _cmds: ui.Cmds<app.Msg>) {
             s.status = "Listening…"
         }
         .DictateText { text } => app.apply_dictate(mut s, text)
+        .SetKeymap { name } => {
+            if app.keymap_ok(name) {
+                s.keymap = name.clone()
+                s.want_settings = true
+                s.vim_insert = false
+                s.vim_cmd = false
+                s.vim_pending = ""
+                if name == "vim" && !app.active_path(s).is_empty() { s.reading = false }
+            }
+        }
+        .KeyEscape => app.vim_escape(mut s)
+        .VimStroke { ch } => app.vim_stroke(mut s, ch)
+        .VimCmd { text } => s.vim_cmd_text = text
+        .RunVimCmd => {
+            if !s.vim_cmd { return }
+            let cmd = s.vim_cmd_text.clone()
+            s.vim_cmd = false
+            s.vim_cmd_text = ""
+            if app.vim_wants_save(cmd) {
+                let cmds = ui.Cmds.new()
+                app.on(mut s, .Save, mut cmds)
+            }
+            if app.vim_wants_quit(cmd) && s.tabs.len() > 0 { app.close_tab(mut s, s.active) }
+        }
+        .CloseActiveTab => {
+            if s.tabs.len() > 0 { app.close_tab(mut s, s.active) }
+        }
+        .NextTab => app.cycle_tab(mut s, true)
+        .PrevTab => app.cycle_tab(mut s, false)
+        .PlaceCursor { line } => app.place_cursor(mut s, line)
         .HideOverlay => {
             s.overlay = .None
             s.naming = false
@@ -296,6 +329,14 @@ priv fn run_command(mut s: app.State, name: str) {
         "Export" => {
             let cmds = ui.Cmds.new()
             app.on(mut s, .ShowExport, mut cmds)
+        }
+        "Keymap: VS Code" => {
+            let cmds = ui.Cmds.new()
+            app.on(mut s, .SetKeymap { name: "vscode" }, mut cmds)
+        }
+        "Keymap: Vim" => {
+            let cmds = ui.Cmds.new()
+            app.on(mut s, .SetKeymap { name: "vim" }, mut cmds)
         }
         _ => {}
     }

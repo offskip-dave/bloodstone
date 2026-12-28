@@ -99,7 +99,7 @@ pub fn draw(s: app.State, mut v: ui.View<app.Msg>) {
     let t = app.theme_of(s)
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        app.bind_keys(mut v)
+        app.bind_keys(s, mut v)
         v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.vault_root.is_empty() && s.ix.notes.len() == 0 {
                 app.draw_picker(s, mut v, t)
@@ -125,18 +125,75 @@ pub fn draw(s: app.State, mut v: ui.View<app.Msg>) {
     }
 }
 
-priv fn bind_keys(mut v: ui.View<app.Msg>) {
-    v.key(.Char { ch: 115 }, ui.Mods { cmd: true }, .Save)
-    v.key(.Char { ch: 101 }, ui.Mods { cmd: true }, .ToggleMode)
-    v.key(.Char { ch: 112 }, ui.Mods { cmd: true }, .ShowSwitcher)
-    v.key(.Char { ch: 111 }, ui.Mods { cmd: true }, .ShowSwitcher)
-    v.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true }, .ShowSearch)
-    v.key(.Char { ch: 92 }, ui.Mods { cmd: true }, .ToggleSplit)
-    v.key(.Char { ch: 91 }, ui.Mods { cmd: true }, .ToggleLeft)
-    v.key(.Char { ch: 93 }, ui.Mods { cmd: true }, .ToggleRight)
-    v.key(.Char { ch: 44 }, ui.Mods { cmd: true }, .ShowSettings)
-    v.key(.Char { ch: 104 }, ui.Mods { cmd: true }, .ShowHistory)
-    v.key(.Escape, ui.Mods {}, .HideOverlay)
+priv fn bind_keys(s: app.State, mut v: ui.View<app.Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    let cmd_shift = ui.Mods { cmd: true, shift: true }
+    let cmd_opt = ui.Mods { cmd: true, opt: true }
+    v.key(.Char { ch: 115 }, cmd, .Save)
+    v.key(.Char { ch: 112 }, cmd, .ShowSwitcher)
+    v.key(.Char { ch: 111 }, cmd, .ShowSwitcher)
+    v.key(.Char { ch: 112 }, cmd_shift, .ShowPalette)
+    v.key(.F { n: 1 }, ui.Mods {}, .ShowPalette)
+    v.key(.Char { ch: 102 }, cmd, .ShowSearch)
+    v.key(.Char { ch: 102 }, cmd_shift, .ShowSearch)
+    v.key(.Char { ch: 92 }, cmd, .ToggleSplit)
+    v.key(.Char { ch: 98 }, cmd, .ToggleLeft)
+    v.key(.Char { ch: 98 }, cmd_opt, .ToggleRight)
+    v.key(.Char { ch: 119 }, cmd, .CloseActiveTab)
+    v.key(.Char { ch: 110 }, cmd, .NewNote)
+    v.key(.Char { ch: 44 }, cmd, .ShowSettings)
+    v.key(.Char { ch: 118 }, cmd_shift, .ToggleMode)
+    v.key(.Tab, cmd, .NextTab)
+    v.key(.Tab, cmd_shift, .PrevTab)
+    v.key(.Char { ch: 104 }, cmd_shift, .ShowHistory)
+    v.key(.Escape, ui.Mods {}, .KeyEscape)
+    if s.vim_cmd { v.key(.Enter, ui.Mods {}, .RunVimCmd) }
+    if app.vim_on(s) && !s.vim_insert && !s.vim_cmd && s.overlay is .None {
+        app.bind_vim(mut v)
+    }
+}
+
+priv fn bind_overlay_keys(mut v: ui.View<app.Msg>) {
+    v.key(.Escape, ui.Mods {}, .KeyEscape)
+}
+
+priv fn vim_key(mut v: ui.View<app.Msg>, ch: u32) {
+    v.key(.Char { ch: ch }, ui.Mods {}, .VimStroke { ch: ch })
+}
+
+priv fn bind_vim(mut v: ui.View<app.Msg>) {
+    app.vim_key(mut v, 104)
+    app.vim_key(mut v, 106)
+    app.vim_key(mut v, 107)
+    app.vim_key(mut v, 108)
+    app.vim_key(mut v, 48)
+    app.vim_key(mut v, 36)
+    v.key(.Char { ch: 36 }, ui.Mods { shift: true }, .VimStroke { ch: 36 })
+    app.vim_key(mut v, 105)
+    app.vim_key(mut v, 97)
+    app.vim_key(mut v, 65)
+    v.key(.Char { ch: 97 }, ui.Mods { shift: true }, .VimStroke { ch: 65 })
+    app.vim_key(mut v, 73)
+    v.key(.Char { ch: 105 }, ui.Mods { shift: true }, .VimStroke { ch: 73 })
+    app.vim_key(mut v, 111)
+    app.vim_key(mut v, 79)
+    v.key(.Char { ch: 111 }, ui.Mods { shift: true }, .VimStroke { ch: 79 })
+    app.vim_key(mut v, 120)
+    app.vim_key(mut v, 112)
+    app.vim_key(mut v, 71)
+    v.key(.Char { ch: 103 }, ui.Mods { shift: true }, .VimStroke { ch: 71 })
+    app.vim_key(mut v, 100)
+    app.vim_key(mut v, 121)
+    app.vim_key(mut v, 103)
+    app.vim_key(mut v, 58)
+    v.key(.Char { ch: 58 }, ui.Mods { shift: true }, .VimStroke { ch: 58 })
+    v.key(.Char { ch: 59 }, ui.Mods { shift: true }, .VimStroke { ch: 58 })
+    app.vim_key(mut v, 47)
+    app.vim_key(mut v, 117)
+    v.key(.Left, ui.Mods {}, .VimStroke { ch: 104 })
+    v.key(.Down, ui.Mods {}, .VimStroke { ch: 106 })
+    v.key(.Up, ui.Mods {}, .VimStroke { ch: 107 })
+    v.key(.Right, ui.Mods {}, .VimStroke { ch: 108 })
 }
 
 priv fn draw_ribbon(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
@@ -288,7 +345,7 @@ priv fn draw_tabs(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
 
 priv fn draw_pane(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, path: str, primary: bool) {
     let pane = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(48.0, 28.0) })
-    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, style: pane }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: if primary && !s.reading { .Start } else { .Center }, style: pane }) { mut v =>
         if path.is_empty() {
             v.label_styled(app.tr(s, "Open a note from the file tree"), app.ink(s, mut v, t))
             return
@@ -314,15 +371,62 @@ priv fn draw_pane(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, 
 }
 
 priv fn draw_source(s: app.State, mut v: ui.View<app.Msg>) {
-    v.scroll("source", ui.Box { h: .Fill }) { mut v =>
+    let t = app.theme_of(s)
+    v.scroll("source", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let lines = app.lines_of(s.source)
+        let vim_normal = app.vim_on(s) && !s.vim_insert
         for i in 0..lines.len() {
             let value = lines[i].clone()
             let key: str = "ln"
             std.text.push_u64(mut key, i)
-            v.field(key, "", value, app.field_spec(s, mut v, app.theme_of(s), 28.0), |move text| app.Msg.Line { index: i, text: move text })
+            if vim_normal {
+                app.draw_vim_line(s, mut v, t, key, i, value)
+            } else {
+                v.field(key, "", value, app.field_spec(s, mut v, t, 28.0), |move text| app.Msg.Line { index: i, text: move text })
+            }
         }
     }
+}
+
+priv fn draw_vim_line(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, index: u64, line: str) {
+    let active = index == s.vim_line
+    let row = v.style(ui.Style {
+        bg: if active { .Some(t.subtle.with_alpha(0.12)) } else { .None }
+        hover_bg: .Some(t.subtle.with_alpha(0.08))
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, style: row }) { mut v =>
+        v.on_click(app.Msg.PlaceCursor { line: index })
+        v.describe_click_label(line)
+        let shown = app.vim_line_text(line, if active { s.vim_col } else { std.u64.MAX })
+        let ink = app.ui_font(s, s.font_pt, ui.FACE_REGULAR)
+        let st = v.style(ui.Style {
+            color: .Some(if active { t.accent } else { t.text })
+            font: ink
+        })
+        let wrapped = app.wrap_source(s, mut v, shown, ink)
+        app.draw_wrapped(mut v, "vim-txt", wrapped, st)
+    }
+}
+
+priv fn vim_line_text(line: str, col: u64) -> str {
+    if col == std.u64.MAX {
+        if line.is_empty() { return " " }
+        return line.clone()
+    }
+    let out: str = ""
+    let i: u64 = 0
+    let placed: bool = false
+    for c in line.chars() {
+        if i == col {
+            out.push("▏")
+            placed = true
+        }
+        std.text.push_char(mut out, c)
+        i += 1
+    }
+    if !placed { out.push("▏") }
+    out
 }
 
 priv struct Piece {
@@ -496,6 +600,56 @@ priv fn ink_width(mut v: ui.View<app.Msg>, text: str, font: ui.Font) -> f32 {
     if w > floor { w } else { floor }
 }
 
+priv fn wrap_source(s: app.State, mut v: ui.View<app.Msg>, line: str, font: ui.Font) -> str {
+    let max_w = app.source_width(s, mut v)
+    if app.ink_width(mut v, line, font) <= max_w { return line.clone() }
+    let words = line.split(" ")
+    let out: str = ""
+    let used: f32 = 0.0
+    let space = v.measure_text(" ", font)
+    let gap = if space > 0.0 { space } else { 4.0 }
+    for i in 0..words.len() {
+        let word = words[i].clone()
+        if word.is_empty() {
+            if used > 0.0 {
+                out.push(" ")
+                used += gap
+            }
+            continue
+        }
+        let width = app.ink_width(mut v, word, font)
+        if width > max_w {
+            if used > 0.0 {
+                out.push("\n")
+                used = 0.0
+            }
+            for c in word.chars() {
+                let one: str = ""
+                std.text.push_char(mut one, c)
+                let cw = app.ink_width(mut v, one, font)
+                if used > 0.0 && used + cw > max_w {
+                    out.push("\n")
+                    used = 0.0
+                }
+                out.push(one)
+                used += cw
+            }
+            continue
+        }
+        let extra = if used <= 0.0 { width } else { gap + width }
+        if used > 0.0 && used + extra > max_w {
+            out.push("\n")
+            used = 0.0
+        } else if used > 0.0 {
+            out.push(" ")
+            used += gap
+        }
+        out.push(word)
+        used += width
+    }
+    if out.is_empty() { " " } else { out }
+}
+
 priv fn wrap_px(s: app.State, mut v: ui.View<app.Msg>, line: str, font: ui.Font) -> str {
     let max_w = app.reading_width(s, mut v)
     if app.ink_width(mut v, line, font) <= max_w { return line.clone() }
@@ -520,6 +674,16 @@ priv fn wrap_px(s: app.State, mut v: ui.View<app.Msg>, line: str, font: ui.Font)
         used += width
     }
     out
+}
+
+priv fn source_width(s: app.State, mut v: ui.View<app.Msg>) -> f32 {
+    let w = v.width()
+    if s.show_ribbon { w -= 40.0 }
+    if s.show_left { w -= 240.0 }
+    if s.show_right { w -= 220.0 }
+    if s.split { w = w * 0.5 }
+    w -= 64.0
+    if w < 140.0 { 140.0 } else { w }
 }
 
 priv fn reading_width(s: app.State, mut v: ui.View<app.Msg>) -> f32 {
@@ -862,7 +1026,15 @@ priv fn draw_status(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
         let path = app.active_path(s)
         let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
         v.label_styled(if path.is_empty() { s.status } else { path }, muted)
+        if s.vim_cmd {
+            v.field("vim-cmd", app.tr(s, "Vim command"), s.vim_cmd_text, app.field_spec(s, mut v, t, 26.0), |move text| app.Msg.VimCmd { text: move text })
+        }
         v.rect("status-gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
+        if app.vim_on(s) {
+            let mode = if s.vim_cmd { "COMMAND" } else if s.vim_insert { "INSERT" } else if s.reading { "READING" } else { "NORMAL" }
+            let mode_ink = muted
+            v.text_box("vim-mode", app.tr(s, mode), .Fixed { pt: 72.0 }, .Hug, mode_ink)
+        }
         let back_word = app.tr(s, "backlinks")
         let word_word = app.tr(s, "words")
         let char_word = app.tr(s, "characters")
@@ -931,6 +1103,7 @@ priv fn draw_overlay(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
     let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 8.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("overlay-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        app.bind_overlay_keys(mut v)
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.HideOverlay)
         v.col("overlay-center", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
@@ -1005,7 +1178,7 @@ priv fn draw_overlay(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
 }
 
 pub fn commands(lang: str, query: str) -> Vec<str> {
-    let all: Vec<str> = ["Save", "Toggle mode", "Toggle theme", "Toggle split", "Toggle graph", "Toggle left sidebar", "Toggle right sidebar", "Quick switcher", "Search", "Open settings", "New note", "New folder", "History", "Dictate", "Export"]
+    let all: Vec<str> = ["Save", "Toggle mode", "Toggle theme", "Toggle split", "Toggle graph", "Toggle left sidebar", "Toggle right sidebar", "Quick switcher", "Search", "Open settings", "New note", "New folder", "History", "Dictate", "Export", "Keymap: VS Code", "Keymap: Vim"]
     if query.trim().is_empty() { return all }
     let shown: Vec<str> = []
     for name in all { shown.push(app.t(lang, name)) }
@@ -1029,6 +1202,7 @@ priv fn draw_history(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
     let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 8.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("hist-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        app.bind_overlay_keys(mut v)
         v.rect("hist-back", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.HideOverlay)
         v.col("hist-center", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
@@ -1068,6 +1242,7 @@ priv fn draw_export(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
     let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 8.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("exp-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        app.bind_overlay_keys(mut v)
         v.rect("exp-back", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.HideOverlay)
         v.col("exp-center", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>

@@ -12,5 +12,5 @@ A short daily page that points at [[Wikilinks]] and [[Welcome]].
 
 | Mode | Shortcut |
 | --- | --- |
-| Source | Ctrl+E |
-| Search | Ctrl+Shift+F |
+| Source | Ctrl+Shift+V |
+| Search | Ctrl+F |

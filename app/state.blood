@@ -92,6 +92,15 @@ pub enum Msg {
     ExportAs { kind: str }
     StartDictate
     DictateText { text: str }
+    SetKeymap { name: str }
+    KeyEscape
+    VimStroke { ch: u32 }
+    VimCmd { text: str }
+    RunVimCmd
+    CloseActiveTab
+    NextTab
+    PrevTab
+    PlaceCursor { line: u64 }
 }
 
 pub struct State {
@@ -144,6 +153,14 @@ pub struct State {
     pub listening: bool
     pub want_export: str
     pub export_name: str
+    pub keymap: str
+    pub vim_insert: bool
+    pub vim_line: u64
+    pub vim_col: u64
+    pub vim_pending: str
+    pub vim_yank: str
+    pub vim_cmd: bool
+    pub vim_cmd_text: str
 }
 
 pub fn State.empty() -> app.State {
@@ -197,6 +214,14 @@ pub fn State.empty() -> app.State {
         listening: false
         want_export: ""
         export_name: ""
+        keymap: "vscode"
+        vim_insert: false
+        vim_line: 0
+        vim_col: 0
+        vim_pending: ""
+        vim_yank: ""
+        vim_cmd: false
+        vim_cmd_text: ""
     }
 }
 
@@ -277,6 +302,12 @@ pub fn open_now(mut s: app.State, path: str) {
     app.seed_history(mut s)
     s.want_history_load = true
     s.listening = false
+    s.vim_insert = false
+    s.vim_line = 0
+    s.vim_col = 0
+    s.vim_pending = ""
+    s.vim_cmd = false
+    s.vim_cmd_text = ""
 }
 
 pub fn visible_tree(s: app.State) -> Vec<vault.TreeRow> {

@@ -1,0 +1,270 @@
+/// VS Code and Vim keymaps for the shared Bloodstone shell.
+namespace app
+
+pub fn keymap_ok(name: str) -> bool {
+    name == "vscode" || name == "vim"
+}
+
+pub fn vim_on(s: app.State) -> bool {
+    s.keymap == "vim"
+}
+
+priv fn chars_of(text: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    for c in text.chars() { out.push(c) }
+    out
+}
+
+priv fn text_of(chars: Vec<std.text.Char>) -> str {
+    let out: str = ""
+    for c in chars { std.text.push_char(mut out, c) }
+    out
+}
+
+pub fn clamp_vim(mut s: app.State) {
+    let lines = app.lines_of(s.source)
+    if lines.len() == 0 {
+        s.vim_line = 0
+        s.vim_col = 0
+        return
+    }
+    if s.vim_line >= lines.len() { s.vim_line = lines.len() - 1 }
+    let n = app.chars_of(lines[s.vim_line]).len()
+    if n == 0 { s.vim_col = 0 }
+    else if s.vim_col >= n { s.vim_col = n - 1 }
+}
+
+priv fn set_line(mut s: app.State, index: u64, text: str) {
+    s.source = app.replace_line(s.source, index, text)
+    s.dirty = true
+    s.reading = false
+}
+
+pub fn vim_escape(mut s: app.State) {
+    if s.vim_cmd {
+        s.vim_cmd = false
+        s.vim_cmd_text = ""
+        return
+    }
+    if !(s.overlay is .None) {
+        s.overlay = .None
+        s.naming = false
+        s.lang_menu = false
+        s.vim_pending = ""
+        return
+    }
+    if s.vim_insert {
+        s.vim_insert = false
+        if s.vim_col > 0 { s.vim_col -= 1 }
+        app.clamp_vim(mut s)
+    }
+    s.vim_pending = ""
+    s.naming = false
+    s.lang_menu = false
+}
+
+priv fn move_line(mut s: app.State, down: bool) {
+    let lines = app.lines_of(s.source)
+    if down {
+        if s.vim_line + 1 < lines.len() { s.vim_line += 1 }
+    } else if s.vim_line > 0 {
+        s.vim_line -= 1
+    }
+    app.clamp_vim(mut s)
+}
+
+priv fn move_col(mut s: app.State, right: bool) {
+    let lines = app.lines_of(s.source)
+    if s.vim_line >= lines.len() { return }
+    let n = app.chars_of(lines[s.vim_line]).len()
+    if right {
+        if n > 0 && s.vim_col + 1 < n { s.vim_col += 1 }
+    } else if s.vim_col > 0 {
+        s.vim_col -= 1
+    }
+}
+
+priv fn enter_insert(mut s: app.State, at_end: bool, after: bool) {
+    s.reading = false
+    s.vim_insert = true
+    s.vim_pending = ""
+    let lines = app.lines_of(s.source)
+    if lines.len() == 0 { return }
+    if s.vim_line >= lines.len() { s.vim_line = lines.len() - 1 }
+    let n = app.chars_of(lines[s.vim_line]).len()
+    if at_end { s.vim_col = n }
+    else if after && s.vim_col < n { s.vim_col += 1 }
+}
+
+priv fn open_line(mut s: app.State, below: bool) {
+    let lines = app.lines_of(s.source)
+    let next: Vec<str> = []
+    let at = if below { s.vim_line + 1 } else { s.vim_line }
+    for i in 0..lines.len() {
+        if i == at { next.push("") }
+        next.push(lines[i].clone())
+    }
+    if at >= lines.len() { next.push("") }
+    s.source = app.join_lines(next)
+    s.vim_line = at
+    s.vim_col = 0
+    s.vim_insert = true
+    s.dirty = true
+    s.reading = false
+}
+
+priv fn delete_char(mut s: app.State) {
+    let lines = app.lines_of(s.source)
+    if s.vim_line >= lines.len() { return }
+    let chars = app.chars_of(lines[s.vim_line])
+    if chars.len() == 0 { return }
+    let next: Vec<std.text.Char> = []
+    for i in 0..chars.len() {
+        if i != s.vim_col { next.push(chars[i]) }
+    }
+    app.set_line(mut s, s.vim_line, app.text_of(next))
+    app.clamp_vim(mut s)
+}
+
+priv fn delete_line(mut s: app.State) {
+    let lines = app.lines_of(s.source)
+    if s.vim_line >= lines.len() { return }
+    s.vim_yank = lines[s.vim_line].clone()
+    if lines.len() == 1 {
+        app.set_line(mut s, 0, "")
+        s.vim_col = 0
+        return
+    }
+    let next: Vec<str> = []
+    for i in 0..lines.len() {
+        if i != s.vim_line { next.push(lines[i].clone()) }
+    }
+    s.source = app.join_lines(next)
+    s.dirty = true
+    app.clamp_vim(mut s)
+}
+
+priv fn paste_line(mut s: app.State) {
+    let lines = app.lines_of(s.source)
+    if lines.len() == 0 {
+        s.source = s.vim_yank.clone()
+        s.dirty = true
+        return
+    }
+    let next: Vec<str> = []
+    for i in 0..lines.len() {
+        next.push(lines[i].clone())
+        if i == s.vim_line { next.push(s.vim_yank.clone()) }
+    }
+    s.source = app.join_lines(next)
+    s.vim_line += 1
+    s.vim_col = 0
+    s.dirty = true
+    app.clamp_vim(mut s)
+}
+
+pub fn vim_stroke(mut s: app.State, ch: u32) {
+    if !app.vim_on(s) || s.vim_insert || s.vim_cmd || !(s.overlay is .None) { return }
+    if app.active_path(s).is_empty() { return }
+    if s.reading { s.reading = false }
+    let pending = s.vim_pending.clone()
+    s.vim_pending = ""
+    if pending == "d" {
+        if ch == 100 { app.delete_line(mut s) }
+        return
+    }
+    if pending == "y" {
+        if ch == 121 {
+            let lines = app.lines_of(s.source)
+            if s.vim_line < lines.len() { s.vim_yank = lines[s.vim_line].clone() }
+        }
+        return
+    }
+    if pending == "g" {
+        if ch == 103 {
+            s.vim_line = 0
+            s.vim_col = 0
+        }
+        return
+    }
+    match ch {
+        104 => app.move_col(mut s, false)
+        106 => app.move_line(mut s, true)
+        107 => app.move_line(mut s, false)
+        108 => app.move_col(mut s, true)
+        48 => s.vim_col = 0
+        36 => {
+            let lines = app.lines_of(s.source)
+            if s.vim_line < lines.len() {
+                let n = app.chars_of(lines[s.vim_line]).len()
+                s.vim_col = if n == 0 { 0 } else { n - 1 }
+            }
+        }
+        105 => app.enter_insert(mut s, false, false)
+        97 => app.enter_insert(mut s, false, true)
+        65 => app.enter_insert(mut s, true, false)
+        73 => {
+            s.vim_col = 0
+            app.enter_insert(mut s, false, false)
+        }
+        111 => app.open_line(mut s, true)
+        79 => app.open_line(mut s, false)
+        120 => app.delete_char(mut s)
+        112 => app.paste_line(mut s)
+        71 => {
+            let lines = app.lines_of(s.source)
+            if lines.len() > 0 { s.vim_line = lines.len() - 1 }
+            s.vim_col = 0
+        }
+        100 => s.vim_pending = "d"
+        121 => s.vim_pending = "y"
+        103 => s.vim_pending = "g"
+        58 => {
+            s.vim_cmd = true
+            s.vim_cmd_text = ""
+        }
+        47 => {
+            s.overlay = .Search
+            s.query = ""
+        }
+        117 => {
+            if s.history_at > 0 {
+                s.history_at -= 1
+                s.source = s.history[s.history_at].clone()
+                s.dirty = true
+                app.clamp_vim(mut s)
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn vim_wants_save(cmd: str) -> bool {
+    let trimmed = cmd.trim()
+    trimmed == "w" || trimmed == "wq"
+}
+
+pub fn vim_wants_quit(cmd: str) -> bool {
+    let trimmed = cmd.trim()
+    trimmed == "q" || trimmed == "wq"
+}
+
+pub fn cycle_tab(mut s: app.State, forward: bool) {
+    if s.tabs.len() < 2 { return }
+    let next = if forward {
+        if s.active + 1 >= s.tabs.len() { 0 } else { s.active + 1 }
+    } else if s.active == 0 {
+        s.tabs.len() - 1
+    } else {
+        s.active - 1
+    }
+    pick_tab(mut s, next)
+}
+
+pub fn place_cursor(mut s: app.State, line: u64) {
+    s.reading = false
+    s.vim_insert = false
+    s.vim_line = line
+    s.vim_col = 0
+    app.clamp_vim(mut s)
+}

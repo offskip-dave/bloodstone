@@ -13,7 +13,7 @@ pub fn sample_index() -> vault.Index {
         },
         vault.Note {
             path: "Notes/Daily.md"
-            body: "---\ntitle: Daily\ntags: [daily]\n---\n\n# Daily\n\nA short daily page that points at [[Wikilinks]] and [[Welcome]].\n\n- [ ] Review the graph\n- [x] Open the sample vault\n\n| Mode | Shortcut |\n| --- | --- |\n| Source | Ctrl+E |\n| Search | Ctrl+Shift+F |\n"
+            body: "---\ntitle: Daily\ntags: [daily]\n---\n\n# Daily\n\nA short daily page that points at [[Wikilinks]] and [[Welcome]].\n\n- [ ] Review the graph\n- [x] Open the sample vault\n\n| Mode | Shortcut |\n| --- | --- |\n| Source | Ctrl+Shift+V |\n| Search | Ctrl+F |\n"
         },
         vault.Note {
             path: "Graph.md"

@@ -355,6 +355,7 @@ pub fn vault_clear() {
             let show_left = host.app.show_left
             let show_right = host.app.show_right
             let lang = host.app.lang.clone()
+            let keymap = host.app.keymap.clone()
             host.app = app.State.from_index("memory", vault.Index.empty())
             host.app.dark = dark
             host.app.accent = accent
@@ -368,6 +369,7 @@ pub fn vault_clear() {
             host.app.show_left = show_left
             host.app.show_right = show_right
             host.app.lang = lang
+            host.app.keymap = keymap
         }
     }
 }
@@ -402,6 +404,7 @@ pub fn vault_commit() {
             let show_left = host.app.show_left
             let show_right = host.app.show_right
             let lang = host.app.lang.clone()
+            let keymap = host.app.keymap.clone()
             host.app = app.State.from_index("memory", ix)
             host.app.dark = dark
             host.app.accent = accent
@@ -415,6 +418,7 @@ pub fn vault_commit() {
             host.app.show_left = show_left
             host.app.show_right = show_right
             host.app.lang = lang
+            host.app.keymap = keymap
         }
     }
 }

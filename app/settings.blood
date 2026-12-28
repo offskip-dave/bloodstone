@@ -50,6 +50,7 @@ pub fn settings_blob(s: app.State) -> str {
     app.put_line(mut blob, "confirm_delete", app.flag(s.confirm_delete))
     app.put_line(mut blob, "new_in_folder", app.flag(s.new_in_folder))
     app.put_line(mut blob, "lang", s.lang)
+    app.put_line(mut blob, "keymap", s.keymap)
     blob
 }
 
@@ -91,6 +92,9 @@ pub fn apply_settings(mut s: app.State, blob: str) {
             "lang" => {
                 if app.lang_ok(value) { s.lang = value.clone() }
             }
+            "keymap" => {
+                if app.keymap_ok(value) { s.keymap = value.clone() }
+            }
             _ => {}
         }
     }
@@ -124,7 +128,7 @@ priv fn page_matches(s: app.State, page: app.SettingsPage) -> bool {
         .Interface => vault.fold("ribbon status bar file tree backlinks").contains(q)
         .Editor => vault.fold("reading source readable line length").contains(q)
         .Files => vault.fold("new notes folder confirm delete").contains(q)
-        .Hotkeys => vault.fold("shortcut save search switcher settings").contains(q)
+        .Hotkeys => vault.fold("shortcut save search switcher settings keymap vim vscode").contains(q)
         .Language => vault.fold("language english japanese spanish french german chinese").contains(q)
     }
 }
@@ -160,7 +164,9 @@ priv fn choice_chip(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str
         pad: ui.Insets.xy(10.0, 5.0)
         font: app.ui_font(s, 13.0, ui.FACE_MEDIUM)
     })
-    v.button_styled(key, label, st, move msg)
+    let shown: str = label.clone()
+    shown.push(" ")
+    v.button_styled(key, shown, st, move msg)
 }
 
 priv fn loc(s: app.State, en: str) -> str {
@@ -200,6 +206,7 @@ pub fn draw_settings(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
     let panel = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("settings-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        bind_overlay_keys(mut v)
         v.rect("settings-back", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.HideOverlay)
         v.col("settings-center", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -373,16 +380,38 @@ priv fn hotkey_row(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str,
 }
 
 priv fn draw_hotkeys(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    if app.row_matches(s, "Keymap", "Choose VS Code shortcuts or Vim modal editing.") {
+        v.col("keymap", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Keymap"), app.loc(s, "Choose VS Code shortcuts or Vim modal editing."))
+            v.row("keymap-picks", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                app.choice_chip(s, mut v, t, "km-vscode", app.loc(s, "VS Code"), s.keymap == "vscode", .SetKeymap { name: "vscode" })
+                app.choice_chip(s, mut v, t, "km-vim", app.loc(s, "Vim"), s.keymap == "vim", .SetKeymap { name: "vim" })
+            }
+        }
+        v.rect("keymap-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+    }
     app.hotkey_row(s, mut v, t, "hk-save", app.loc(s, "Save"), "Ctrl+S")
-    app.hotkey_row(s, mut v, t, "hk-mode", app.loc(s, "Toggle reading view"), "Ctrl+E")
+    app.hotkey_row(s, mut v, t, "hk-mode", app.loc(s, "Toggle reading view"), "Ctrl+Shift+V")
     app.hotkey_row(s, mut v, t, "hk-switch", app.loc(s, "Quick switcher"), "Ctrl+P")
-    app.hotkey_row(s, mut v, t, "hk-search", app.loc(s, "Search"), "Ctrl+Shift+F")
+    app.hotkey_row(s, mut v, t, "hk-palette", app.loc(s, "Command palette"), "Ctrl+Shift+P")
+    app.hotkey_row(s, mut v, t, "hk-search", app.loc(s, "Search"), "Ctrl+F")
     app.hotkey_row(s, mut v, t, "hk-split", app.loc(s, "Toggle split"), "Ctrl+\\")
-    app.hotkey_row(s, mut v, t, "hk-left", app.loc(s, "Toggle file explorer"), "Ctrl+[")
-    app.hotkey_row(s, mut v, t, "hk-right", app.loc(s, "Toggle backlinks"), "Ctrl+]")
+    app.hotkey_row(s, mut v, t, "hk-left", app.loc(s, "Toggle file explorer"), "Ctrl+B")
+    app.hotkey_row(s, mut v, t, "hk-right", app.loc(s, "Toggle backlinks"), "Ctrl+Alt+B")
+    app.hotkey_row(s, mut v, t, "hk-close", app.loc(s, "Close tab"), "Ctrl+W")
+    app.hotkey_row(s, mut v, t, "hk-new", app.loc(s, "New note"), "Ctrl+N")
+    app.hotkey_row(s, mut v, t, "hk-next", app.loc(s, "Next tab"), "Ctrl+Tab")
+    app.hotkey_row(s, mut v, t, "hk-prev", app.loc(s, "Previous tab"), "Ctrl+Shift+Tab")
     app.hotkey_row(s, mut v, t, "hk-set", app.loc(s, "Open settings"), "Ctrl+,")
-    app.hotkey_row(s, mut v, t, "hk-hist", app.loc(s, "History"), "Ctrl+H")
+    app.hotkey_row(s, mut v, t, "hk-hist", app.loc(s, "History"), "Ctrl+Shift+H")
     app.hotkey_row(s, mut v, t, "hk-esc", app.loc(s, "Close overlay"), "Escape")
+    if s.keymap == "vim" {
+        app.hotkey_row(s, mut v, t, "hk-vim-move", app.loc(s, "Move cursor"), "h j k l")
+        app.hotkey_row(s, mut v, t, "hk-vim-ins", app.loc(s, "Insert mode"), "i a A I o O")
+        app.hotkey_row(s, mut v, t, "hk-vim-edit", app.loc(s, "Edit line"), "x dd yy p")
+        app.hotkey_row(s, mut v, t, "hk-vim-cmd", app.loc(s, "Vim command"), ":w :q")
+        app.hotkey_row(s, mut v, t, "hk-vim-find", app.loc(s, "Search"), "/")
+    }
 }
 
 priv fn draw_lang_option(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, code: str) {

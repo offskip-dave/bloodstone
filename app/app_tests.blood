@@ -291,6 +291,49 @@ test "export builds markdown html pdf and word bytes" {
     assert s.export_name.ends_with(".pdf")
 }
 
+test "keymap persists and vim edits the open note" {
+    let s = app.sample_state()
+    assert s.keymap == "vscode"
+    app.send(mut s, .SetKeymap { name: "vim" })
+    assert s.keymap == "vim"
+    assert !s.reading
+    let blob = app.settings_blob(s)
+    let next = app.sample_state()
+    app.apply_settings(mut next, blob)
+    assert next.keymap == "vim"
+    app.send(mut s, .SetKeymap { name: "nope" })
+    assert s.keymap == "vim"
+    app.send(mut s, .VimStroke { ch: 106 })
+    assert s.vim_line == 1
+    app.send(mut s, .VimStroke { ch: 105 })
+    assert s.vim_insert
+    app.send(mut s, .KeyEscape)
+    assert !s.vim_insert
+    app.send(mut s, .VimStroke { ch: 100 })
+    app.send(mut s, .VimStroke { ch: 100 })
+    assert s.dirty
+    assert s.source.contains("Welcome")
+    assert !s.source.contains("Wikilinks")
+    app.send(mut s, .VimStroke { ch: 58 })
+    assert s.vim_cmd
+    app.send(mut s, .VimCmd { text: "w" })
+    app.send(mut s, .RunVimCmd)
+    assert !s.vim_cmd
+    assert !s.dirty
+    app.send(mut s, .ShowSettings)
+    app.send(mut s, .PickSettings { page: .Hotkeys })
+    let w = ui.Scene.open<app.Msg>(32, 960.0, 640.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .SetKeymap { name: "vscode" })
+    assert s.keymap == "vscode"
+    app.send(mut s, .ShowSwitcher)
+    assert s.overlay is .Switcher
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .KeyEscape)
+    assert s.overlay is .None
+}
+
 test "headless draw builds the settings window" {
     let w = ui.Scene.open<app.Msg>(64, 960.0, 640.0)
     let sh = ui.Window.headless(.Dark)
