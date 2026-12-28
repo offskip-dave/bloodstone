@@ -162,3 +162,160 @@ test "reading title prefers the first heading" {
     assert reading_title("Welcome.md", "# Welcome to Bloodstone\nBody\n") == "Welcome to Bloodstone"
     assert reading_title("Notes/Daily.md", "Just a paragraph\n") == "Daily"
 }
+
+test "settings overlay opens from the command palette" {
+    let s = app.sample_state()
+    app.send(mut s, .ShowSettings)
+    assert s.overlay is .Settings
+    app.send(mut s, .Run { name: "Open settings" })
+    assert s.overlay is .Settings
+    app.send(mut s, .HideOverlay)
+    assert s.overlay is .None
+}
+
+test "color scheme and accent apply from settings" {
+    let s = app.sample_state()
+    assert s.dark
+    app.send(mut s, .SetScheme { dark: false })
+    assert !s.dark
+    app.send(mut s, .SetAccent { index: 1 })
+    assert s.accent == 1
+    app.send(mut s, .ToggleTheme)
+    assert s.dark
+}
+
+test "editor and interface settings change the shell" {
+    let s = app.sample_state()
+    app.send(mut s, .SetDefaultReading { reading: false })
+    app.send(mut s, .Open { path: "Wikilinks.md" })
+    assert !s.reading
+    app.send(mut s, .SetReadable { on: false })
+    assert !s.readable
+    app.send(mut s, .SetFont { size: 18 })
+    assert s.font_pt == 18.0
+    app.send(mut s, .SetRibbon { on: false })
+    app.send(mut s, .SetStatusBar { on: false })
+    assert !s.show_ribbon && !s.show_status
+    app.send(mut s, .PickSettings { page: .Appearance })
+    assert s.settings_page is .Appearance
+}
+
+test "settings blob round trips preferences" {
+    let s = app.sample_state()
+    app.send(mut s, .SetScheme { dark: false })
+    app.send(mut s, .SetAccent { index: 3 })
+    app.send(mut s, .SetFont { size: 17 })
+    app.send(mut s, .SetReadable { on: false })
+    app.send(mut s, .SetRibbon { on: false })
+    app.send(mut s, .SetConfirmDelete { on: false })
+    app.send(mut s, .SetNewInFolder { on: false })
+    let blob = app.settings_blob(s)
+    let next = app.sample_state()
+    app.apply_settings(mut next, blob)
+    assert !next.dark
+    assert next.accent == 3
+    assert next.font_pt == 17.0
+    assert !next.readable
+    assert !next.show_ribbon
+    assert !next.confirm_delete
+    assert !next.new_in_folder
+}
+
+test "language setting translates chrome and persists" {
+    let s = app.sample_state()
+    app.send(mut s, .SetLang { code: "ja" })
+    assert s.lang == "ja"
+    assert app.t(s.lang, "Save") == "保存"
+    assert app.t(s.lang, "Settings") == "設定"
+    let blob = app.settings_blob(s)
+    let next = app.sample_state()
+    app.apply_settings(mut next, blob)
+    assert next.lang == "ja"
+    app.send(mut s, .SetLang { code: "nope" })
+    assert s.lang == "ja"
+    app.send(mut s, .ToggleLangMenu)
+    assert s.lang_menu
+    app.send(mut s, .SetLang { code: "es" })
+    assert s.lang == "es"
+    assert !s.lang_menu
+}
+
+test "history steps and restores a saved version" {
+    let s = app.sample_state()
+    app.send(mut s, .ToggleMode)
+    app.send(mut s, .Line { index: 0, text: "# First" })
+    app.send(mut s, .Save)
+    app.send(mut s, .Line { index: 0, text: "# Second" })
+    app.send(mut s, .Save)
+    app.send(mut s, .ShowHistory)
+    assert s.overlay is .History
+    assert s.history.len() >= 2
+    app.send(mut s, .HistoryOlder)
+    let older = s.history[s.history_at].clone()
+    assert older.contains("First")
+    app.send(mut s, .HistoryRestore)
+    assert s.source.contains("First")
+    assert s.dirty
+    let blob = app.history_blob(s.history)
+    let parsed = app.parse_history(blob)
+    assert parsed.len() == s.history.len()
+}
+
+test "dictation appends spoken text to the open note" {
+    let s = app.sample_state()
+    app.send(mut s, .StartDictate)
+    assert s.listening
+    app.send(mut s, .DictateText { text: "hello vault" })
+    assert s.source.contains("hello vault")
+    assert s.dirty
+    assert !s.listening
+}
+
+test "export builds markdown html pdf and word bytes" {
+    let md = app.export_bytes("md", "Welcome", "# Welcome\n")
+    assert md.len() > 0
+    let html = app.export_html("Welcome", "# Welcome\nBody\n")
+    assert html.contains("<h1>Welcome</h1>")
+    let pdf = app.export_bytes("pdf", "Welcome", "# Welcome\n")
+    assert pdf.len() > 8
+    assert pdf[0] == 37
+    let docx = app.export_bytes("docx", "Welcome", "# Welcome\n")
+    assert docx.len() > 4
+    assert docx[0] == 80
+    assert docx[1] == 75
+    let s = app.sample_state()
+    app.send(mut s, .ShowExport)
+    assert s.overlay is .Export
+    app.send(mut s, .ExportAs { kind: "pdf" })
+    assert s.want_export == "pdf"
+    assert s.export_name.ends_with(".pdf")
+}
+
+test "headless draw builds the settings window" {
+    let w = ui.Scene.open<app.Msg>(64, 960.0, 640.0)
+    let sh = ui.Window.headless(.Dark)
+    let s = app.sample_state()
+    app.send(mut s, .ShowSettings)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .PickSettings { page: .Appearance })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .PickSettings { page: .Language })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .ToggleLangMenu)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    assert s.lang_menu
+    app.send(mut s, .ShowHistory)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .HideOverlay)
+    app.send(mut s, .ShowExport)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    app.send(mut s, .HideOverlay)
+    app.send(mut s, .ShowSettings)
+    app.send(mut s, .PickSettings { page: .Appearance })
+    app.send(mut s, .SetScheme { dark: false })
+    let light = ui.Window.headless(.Light)
+    let _ = w.step_with(s, mut light, ui.OutlineText {}, app.draw)
+    assert s.overlay is .Settings
+    assert s.settings_page is .Appearance
+    assert !s.dark
+}

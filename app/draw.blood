@@ -1,6 +1,18 @@
 /// Obsidian-like Bloodstone layout: tree, tabs, source/reading panes, sidebars, overlays.
 namespace app
 
+priv fn tr(s: app.State, en: str) -> str {
+    app.t(s.lang, en)
+}
+
+pub fn face(s: app.State, base: u8) -> u8 {
+    if s.ui_face >= 16 { s.ui_face } else { base }
+}
+
+pub fn ui_font(s: app.State, size: f32, base: u8) -> ui.Font {
+    ui.Font.sized(size, app.face(s, base))
+}
+
 priv fn chip(mut v: ui.View<app.Msg>, t: ui.Theme, active: bool) -> ui.StyleId {
     v.style(ui.Style {
         bg: if active { .Some(t.subtle.with_alpha(0.28)) } else { .None }
@@ -13,14 +25,14 @@ priv fn chip(mut v: ui.View<app.Msg>, t: ui.Theme, active: bool) -> ui.StyleId {
     })
 }
 
-priv fn chrome_button(mut v: ui.View<app.Msg>, t: ui.Theme, key: str, icon_key: str, kind: app.Icon, label: str, active: bool, move msg: app.Msg) {
+priv fn chrome_button(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, icon_key: str, kind: app.Icon, label: str, active: bool, move msg: app.Msg) {
     let st = app.chip(mut v, t, active)
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
         v.describe_click_label(label)
         app.icon(mut v, icon_key, kind, if active { t.accent } else { t.muted })
         if !label.is_empty() {
-            let ink = v.style(ui.Style { color: .Some(if active { t.text } else { t.text }) })
+            let ink = v.style(ui.Style { color: .Some(t.text), font: app.ui_font(s, 13.0, ui.FACE_REGULAR) })
             v.text_box("lbl", label, .Hug, .Hug, ink)
         }
     }
@@ -46,25 +58,27 @@ priv fn draw_picker(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     v.col("picker", ui.Box { h: .Fill, gap: 10.0, style: pane }) { mut v =>
         v.row("pick-brand", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             app.icon_lg(mut v, "pick-gem", .Gem, t.accent)
-            v.text("pick-title", "Bloodstone", app.ink(mut v, t))
+            v.text("pick-title", "Bloodstone", app.ink(s, mut v, t))
         }
-        v.label("Open a vault")
-        v.label("Type a folder path, or pass it on the command line.")
-        v.field("path", "Vault path", s.path_draft, app.field_spec(mut v, t, 34.0), |move text| app.Msg.PathDraft { text: move text })
-        app.chrome_button(mut v, t, "open-vault", "ic-open", .File, "Open vault", true, app.Msg.LoadVault { path: s.path_draft.clone() })
-        v.label(s.status)
+        v.label_styled(app.tr(s, "Open a vault"), app.ink(s, mut v, t))
+        v.label_styled(app.tr(s, "Type a folder path, or pass it on the command line."), app.ink(s, mut v, t))
+        v.field("path", app.tr(s, "Vault path"), s.path_draft, app.field_spec(s, mut v, t, 34.0), |move text| app.Msg.PathDraft { text: move text })
+        app.chrome_button(s, mut v, t, "open-vault", "ic-open", .File, app.tr(s, "Open vault"), true, app.Msg.LoadVault { path: s.path_draft.clone() })
+        v.label_styled(s.status, app.ink(s, mut v, t))
     }
 }
 
 priv fn theme_of(s: app.State) -> ui.Theme {
-    if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    t.accent = app.accent_color(s.accent)
+    t
 }
 
-priv fn ink(mut v: ui.View<app.Msg>, t: ui.Theme) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(t.text) })
+priv fn ink(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(t.text), font: app.ui_font(s, 13.0, ui.FACE_REGULAR) })
 }
 
-priv fn field_spec(mut v: ui.View<app.Msg>, t: ui.Theme, h: f32) -> ui.FieldSpec {
+priv fn field_spec(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, h: f32) -> ui.FieldSpec {
     let st = v.style(ui.Style {
         bg: .Some(t.bg)
         color: .Some(t.text)
@@ -72,6 +86,7 @@ priv fn field_spec(mut v: ui.View<app.Msg>, t: ui.Theme, h: f32) -> ui.FieldSpec
         border: .Some(t.border)
         radius: 4.0
         pad: ui.Insets.xy(8.0, 4.0)
+        font: app.ui_font(s, 13.0, ui.FACE_REGULAR)
     })
     ui.FieldSpec { h: .Fixed { pt: h }, style: st }
 }
@@ -90,15 +105,23 @@ pub fn draw(s: app.State, mut v: ui.View<app.Msg>) {
                 app.draw_picker(s, mut v, t)
             } else {
                 v.row("body", ui.Box { h: .Fill }) { mut v =>
-                    app.draw_ribbon(s, mut v, t)
+                    if s.show_ribbon { app.draw_ribbon(s, mut v, t) }
                     app.draw_sidebar(s, mut v, t)
                     app.draw_center(s, mut v, t)
                     app.draw_right(s, mut v, t)
                 }
             }
-            app.draw_status(s, mut v, t)
+            if s.show_status { app.draw_status(s, mut v, t) }
         }
-        if s.overlay is .None {} else { app.draw_overlay(s, mut v, t) }
+        if s.overlay is .Settings {
+            app.draw_settings(s, mut v, t)
+        } else if s.overlay is .History {
+            app.draw_history(s, mut v, t)
+        } else if s.overlay is .Export {
+            app.draw_export(s, mut v, t)
+        } else if s.overlay is .None {} else {
+            app.draw_overlay(s, mut v, t)
+        }
     }
 }
 
@@ -111,6 +134,8 @@ priv fn bind_keys(mut v: ui.View<app.Msg>) {
     v.key(.Char { ch: 92 }, ui.Mods { cmd: true }, .ToggleSplit)
     v.key(.Char { ch: 91 }, ui.Mods { cmd: true }, .ToggleLeft)
     v.key(.Char { ch: 93 }, ui.Mods { cmd: true }, .ToggleRight)
+    v.key(.Char { ch: 44 }, ui.Mods { cmd: true }, .ShowSettings)
+    v.key(.Char { ch: 104 }, ui.Mods { cmd: true }, .ShowHistory)
     v.key(.Escape, ui.Mods {}, .HideOverlay)
 }
 
@@ -118,13 +143,15 @@ priv fn draw_ribbon(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let rail = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(4.0, 8.0) })
     v.col("ribbon", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fill, gap: 4.0, style: rail, align: .Center }) { mut v =>
         app.icon(mut v, "ribbon-gem", .Gem, t.accent)
-        app.icon_button_active(mut v, t, "rib-files", "ic-rib-files", .File, "Files", s.show_left, .ToggleLeft)
-        app.icon_button(mut v, t, "rib-search", "ic-rib-search", .Search, "Search", .ShowSearch)
-        app.icon_button(mut v, t, "rib-switch", "ic-rib-switch", .Switcher, "Quick switcher", .ShowSwitcher)
-        app.icon_button_active(mut v, t, "rib-graph", "ic-rib-graph", .Graph, "Graph", s.show_graph, .ToggleGraph)
-        app.icon_button(mut v, t, "rib-cmds", "ic-rib-cmds", .Commands, "Commands", .ShowPalette)
-        app.icon_button(mut v, t, "rib-theme", "ic-rib-theme", if s.dark { .Sun } else { .Moon }, if s.dark { "Light" } else { "Dark" }, .ToggleTheme)
-        app.icon_button_active(mut v, t, "rib-right", "ic-rib-right", .Backlink, "Backlinks", s.show_right, .ToggleRight)
+        app.icon_button_active(mut v, t, "rib-files", "ic-rib-files", .File, app.tr(s, "Files"), s.show_left, .ToggleLeft)
+        app.icon_button(mut v, t, "rib-search", "ic-rib-search", .Search, app.tr(s, "Search"), .ShowSearch)
+        app.icon_button(mut v, t, "rib-switch", "ic-rib-switch", .Switcher, app.tr(s, "Quick switcher"), .ShowSwitcher)
+        app.icon_button_active(mut v, t, "rib-graph", "ic-rib-graph", .Graph, app.tr(s, "Graph"), s.show_graph, .ToggleGraph)
+        app.icon_button(mut v, t, "rib-cmds", "ic-rib-cmds", .Commands, app.tr(s, "Commands"), .ShowPalette)
+        app.icon_button(mut v, t, "rib-theme", "ic-rib-theme", if s.dark { .Sun } else { .Moon }, app.tr(s, if s.dark { "Light" } else { "Dark" }), .ToggleTheme)
+        app.icon_button_active(mut v, t, "rib-right", "ic-rib-right", .Backlink, app.tr(s, "Backlinks"), s.show_right, .ToggleRight)
+        v.rect("rib-gap", ui.Box { h: .Fill })
+        app.icon_button(mut v, t, "rib-settings", "ic-rib-settings", .Gear, app.tr(s, "Settings"), .ShowSettings)
     }
 }
 
@@ -133,18 +160,18 @@ priv fn draw_sidebar(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(8.0, 6.0) })
     v.col("side", ui.Box { w: .Fixed { pt: 240.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
         v.row("file-ops", ui.Box { gap: 2.0, align: .Center }) { mut v =>
-            app.icon_button(mut v, t, "new", "ic-new", .Plus, "New note", .NewNote)
-            app.icon_button(mut v, t, "folder", "ic-folder-new", .Folder, "New folder", .NewFolder)
-            app.icon_button(mut v, t, "ren", "ic-ren", .Pencil, "Rename", .RenameNote)
-            app.icon_button(mut v, t, "del", "ic-del", .Trash, "Delete", .AskDelete)
-            app.icon_button(mut v, t, "hide-left", "ic-hide-left", .Left, "Hide files", .ToggleLeft)
+            app.icon_button(mut v, t, "new", "ic-new", .Plus, app.tr(s, "New note"), .NewNote)
+            app.icon_button(mut v, t, "folder", "ic-folder-new", .Folder, app.tr(s, "New folder"), .NewFolder)
+            app.icon_button(mut v, t, "ren", "ic-ren", .Pencil, app.tr(s, "Rename"), .RenameNote)
+            app.icon_button(mut v, t, "del", "ic-del", .Trash, app.tr(s, "Delete"), .AskDelete)
+            app.icon_button(mut v, t, "hide-left", "ic-hide-left", .Left, app.tr(s, "Hide files"), .ToggleLeft)
         }
         v.row("filter-row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             app.icon(mut v, "ic-filter", .Search, t.muted)
-            v.field("filter", "Filter", s.filter, app.field_spec(mut v, t, 30.0), |move text| app.Msg.Filter { text: move text })
+            v.field("filter", app.tr(s, "Filter"), s.filter, app.field_spec(s, mut v, t, 30.0), |move text| app.Msg.Filter { text: move text })
         }
         if s.naming {
-            v.field("new-name", "Rename", s.new_name, app.field_spec(mut v, t, 30.0), |move text| app.Msg.NewName { text: move text })
+            v.field("new-name", app.tr(s, "Rename"), s.new_name, app.field_spec(s, mut v, t, 30.0), |move text| app.Msg.NewName { text: move text })
         }
         v.scroll("tree", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
             let rows = app.visible_tree(s)
@@ -153,9 +180,14 @@ priv fn draw_sidebar(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
             }
         }
         v.rect("side-gap", ui.Box { h: .Fill })
-        let vault_name = if s.vault_root.is_empty() { "Vault" } else { vault.leaf_name(s.vault_root) }
-        let foot = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
-        v.text_box("vault-name", vault_name, .Fill, .Hug, foot)
+        v.row("side-foot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            let vault_name = if s.vault_root.is_empty() { app.tr(s, "Vault") } else { vault.leaf_name(s.vault_root) }
+            let foot = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_MEDIUM) })
+            v.text_box("vault-name", vault_name, .Fill, .Hug, foot)
+            if !s.show_ribbon {
+                app.icon_button(mut v, t, "side-settings", "ic-side-settings", .Gear, app.tr(s, "Settings"), .ShowSettings)
+            }
+        }
     }
 }
 
@@ -168,7 +200,7 @@ priv fn draw_tree_row(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, row: v
     let icon_key: str = "tic-"
     icon_key.push(key)
     let pad_l: f32 = 6.0 + row.depth.to_f32() * 16.0 + if folder { 0.0 } else { 18.0 }
-    let name_st = v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let name_st = v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: app.ui_font(s, 13.0, ui.FACE_REGULAR) })
     v.row(key, ui.Box { gap: 6.0, align: .Center, w: .Fill, style: st, pad: ui.Insets { left: pad_l, top: 2.0, right: 6.0, bottom: 2.0 } }) { mut v =>
         if folder {
             v.on_click(app.Msg.ToggleFolder { path: row.path.clone() })
@@ -207,13 +239,20 @@ priv fn draw_view_header(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let bar = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(16.0, 6.0) })
     v.row("view-header", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar }) { mut v =>
         let path = app.active_path(s)
-        let crumb = app.crumb_of(path)
-        let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        let crumb = if path.is_empty() { app.tr(s, "No note open") } else { app.crumb_of(path) }
+        let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
         v.text_box("crumb", crumb, .Fill, .Hug, muted)
-        app.icon_button(mut v, t, "mode", "ic-mode", if s.reading { .Reading } else { .Source }, if s.reading { "Reading" } else { "Source" }, .ToggleMode)
-        app.icon_button_active(mut v, t, "save", "ic-save", .Save, "Save", s.dirty, .Save)
-        app.icon_button_active(mut v, t, "split", "ic-split", .Split, if s.split { "Unsplit" } else { "Split" }, s.split, .ToggleSplit)
-        app.icon_button_active(mut v, t, "graph", "ic-graph", .Graph, if s.show_graph { "Note" } else { "Graph" }, s.show_graph, .ToggleGraph)
+        if s.listening {
+            let listen = v.style(ui.Style { color: .Some(t.accent), font: app.ui_font(s, 12.0, ui.FACE_MEDIUM) })
+            v.text_box("listen", app.tr(s, "Listening…"), .Hug, .Hug, listen)
+        }
+        app.icon_button(mut v, t, "dictate", "ic-dictate", .Mic, app.tr(s, "Dictate"), .StartDictate)
+        app.icon_button(mut v, t, "history", "ic-history", .History, app.tr(s, "History"), .ShowHistory)
+        app.icon_button(mut v, t, "export", "ic-export", .Export, app.tr(s, "Export"), .ShowExport)
+        app.icon_button(mut v, t, "mode", "ic-mode", if s.reading { .Reading } else { .Source }, app.tr(s, if s.reading { "Reading" } else { "Source" }), .ToggleMode)
+        app.icon_button_active(mut v, t, "save", "ic-save", .Save, app.tr(s, "Save"), s.dirty, .Save)
+        app.icon_button_active(mut v, t, "split", "ic-split", .Split, app.tr(s, if s.split { "Unsplit" } else { "Split" }), s.split, .ToggleSplit)
+        app.icon_button_active(mut v, t, "graph", "ic-graph", .Graph, app.tr(s, if s.show_graph { "Note" } else { "Graph" }), s.show_graph, .ToggleGraph)
     }
 }
 
@@ -221,7 +260,7 @@ priv fn draw_tabs(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     let bar = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(6.0, 4.0) })
     v.row("tabs", ui.Box { gap: 2.0, style: bar, align: .Center }) { mut v =>
         if s.tabs.len() == 0 {
-            v.label("No open notes")
+            v.label_styled(app.tr(s, "No open notes"), app.ink(s, mut v, t))
         }
         for i in 0..s.tabs.len() {
             let path = s.tabs[i].clone()
@@ -238,12 +277,12 @@ priv fn draw_tabs(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
             v.row(path, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: st }) { mut v =>
                 v.on_click(app.Msg.PickTab { index: i })
                 v.describe_click_label(title)
-                let ink = v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }) })
+                let ink = v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: app.ui_font(s, 13.0, ui.FACE_REGULAR) })
                 v.text_box("tab-name", title, .Hug, .Hug, ink)
-                app.icon_button(mut v, t, close_key, close_key, .Close, "Close tab", app.Msg.CloseTab { index: i })
+                app.icon_button(mut v, t, close_key, close_key, .Close, app.tr(s, "Close tab"), app.Msg.CloseTab { index: i })
             }
         }
-        app.icon_button(mut v, t, "tab-new", "ic-tab-new", .Plus, "New note", .NewNote)
+        app.icon_button(mut v, t, "tab-new", "ic-tab-new", .Plus, app.tr(s, "New note"), .NewNote)
     }
 }
 
@@ -251,7 +290,7 @@ priv fn draw_pane(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, 
     let pane = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(48.0, 28.0) })
     v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, style: pane }) { mut v =>
         if path.is_empty() {
-            v.label("Open a note from the file tree")
+            v.label_styled(app.tr(s, "Open a note from the file tree"), app.ink(s, mut v, t))
             return
         }
         if primary && !s.reading {
@@ -263,8 +302,9 @@ priv fn draw_pane(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, 
                     .None => ""
                 }
             }
-            v.col("measure", ui.Box { w: .Fill, h: .Fill, max_w: 720.0, align: .Start, gap: 18.0 }) { mut v =>
-                let title_font = ui.Font.sized(32.0, ui.FACE_SEMIBOLD)
+            let measure_w: f32 = if s.readable { 720.0 } else { 4096.0 }
+            v.col("measure", ui.Box { w: .Fill, h: .Fill, max_w: measure_w, align: .Start, gap: 18.0 }) { mut v =>
+                let title_font = app.ui_font(s, s.font_pt + 17.0, ui.FACE_SEMIBOLD)
                 let title_st = v.style(ui.Style { font: title_font, color: .Some(t.text) })
                 app.draw_wrapped(mut v, "title", app.wrap_px(s, mut v, app.reading_title(path, body), title_font), title_st)
                 app.draw_reading(s, mut v, t, body)
@@ -280,7 +320,7 @@ priv fn draw_source(s: app.State, mut v: ui.View<app.Msg>) {
             let value = lines[i].clone()
             let key: str = "ln"
             std.text.push_u64(mut key, i)
-            v.field(key, "", value, app.field_spec(mut v, app.theme_of(s), 28.0), |move text| app.Msg.Line { index: i, text: move text })
+            v.field(key, "", value, app.field_spec(s, mut v, app.theme_of(s), 28.0), |move text| app.Msg.Line { index: i, text: move text })
         }
     }
 }
@@ -356,8 +396,8 @@ priv fn span_text(batch: md.Batch, span: md.Span) -> str {
 
 priv fn draw_piece(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, piece: app.Piece) {
     if piece.kind == "h" {
-        let size: f32 = if piece.level <= 1 { 22.0 } else if piece.level == 2 { 18.0 } else { 16.0 }
-        let font = ui.Font.sized(size, ui.FACE_SEMIBOLD)
+        let size: f32 = if piece.level <= 1 { s.font_pt + 7.0 } else if piece.level == 2 { s.font_pt + 3.0 } else { s.font_pt + 1.0 }
+        let font = app.ui_font(s, size, ui.FACE_SEMIBOLD)
         let st = v.style(ui.Style { font, color: .Some(t.accent) })
         let key: str = "h"
         std.text.push_u64(mut key, i)
@@ -372,7 +412,7 @@ priv fn draw_piece(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, p
     if piece.kind == "c" {
         let lang = piece.text.lines()
         let first = if lang.len() > 0 { lang[0].clone() } else { "" }
-        app.draw_code(mut v, t, i, first, piece.text)
+        app.draw_code(s, mut v, t, i, first, piece.text)
         return
     }
     if piece.kind == "r" {
@@ -394,7 +434,7 @@ priv fn draw_piece(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, p
         return
     }
     if piece.kind == "t" {
-        app.draw_table(mut v, t, i, piece.text)
+        app.draw_table(s, mut v, t, i, piece.text)
         return
     }
     let key: str = "b"
@@ -425,7 +465,7 @@ priv fn draw_inline_line(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: 
     if links.len() == 0 && app.find_tag(line) is .None {
         let key: str = "p"
         std.text.push_u64(mut key, i)
-        let font = ui.Font { line_height: 22.0, ..ui.Font.sized(15.0, ui.FACE_REGULAR) }
+        let font = ui.Font { line_height: s.font_pt + 7.0, ..app.ui_font(s, s.font_pt, ui.FACE_REGULAR) }
         let body = v.style(ui.Style { font, color: .Some(t.text) })
         app.draw_wrapped(mut v, key, app.wrap_px(s, mut v, line, font), body)
         return
@@ -484,12 +524,12 @@ priv fn wrap_px(s: app.State, mut v: ui.View<app.Msg>, line: str, font: ui.Font)
 
 priv fn reading_width(s: app.State, mut v: ui.View<app.Msg>) -> f32 {
     let w = v.width()
-    w -= 40.0
+    if s.show_ribbon { w -= 40.0 }
     if s.show_left { w -= 240.0 }
     if s.show_right { w -= 220.0 }
     if s.split { w = w * 0.5 }
     w -= 128.0
-    if w > 720.0 { w = 720.0 }
+    if s.readable && w > 720.0 { w = 720.0 }
     if w < 140.0 { 140.0 } else { w }
 }
 
@@ -562,7 +602,7 @@ priv fn tok_width(mut v: ui.View<app.Msg>, tok: app.Tok, font: ui.Font) -> f32 {
 priv fn draw_flow(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, line: str) {
     let toks = app.tokenize(s, line)
     if toks.len() == 0 { return }
-    let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+    let font = app.ui_font(s, s.font_pt, ui.FACE_REGULAR)
     let max_w = app.reading_width(s, mut v)
     let space_w = v.measure_text(" ", font)
     let gap = if space_w > 0.0 { space_w } else { 4.0 }
@@ -588,14 +628,14 @@ priv fn draw_flow(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, li
             std.text.push_u64(mut row, r)
             v.row(row, ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                 for n in starts[r]..starts[r + 1] {
-                    app.draw_tok(mut v, t, i, n, toks[n].clone())
+                    app.draw_tok(s, mut v, t, s.font_pt, i, n, toks[n].clone())
                 }
             }
         }
     }
 }
 
-priv fn draw_tok(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, n: u64, tok: app.Tok) {
+priv fn draw_tok(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, font_pt: f32, i: u64, n: u64, tok: app.Tok) {
     let key: str = if tok.kind == "w" { "w" } else if tok.kind == "g" { "tg" } else { "t" }
     std.text.push_u64(mut key, i)
     key.push("-")
@@ -609,19 +649,19 @@ priv fn draw_tok(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, n: u64, tok: app.
             pressed_bg: .Some(t.accent.with_alpha(0.22))
             radius: 3.0
             pad: ui.Insets.xy(2.0, 1.0)
-            font: ui.Font.sized(15.0, ui.FACE_REGULAR)
+            font: app.ui_font(s, font_pt, ui.FACE_REGULAR)
         })
         v.button_styled(key, tok.text, st, app.Msg.Follow { target: tok.target.clone() })
         return
     }
     if tok.kind == "g" {
-        let st = v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) })
+        let st = v.style(ui.Style { color: .Some(t.accent), font: app.ui_font(s, font_pt - 1.0, ui.FACE_MEDIUM) })
         let shown: str = tok.text.clone()
         shown.push(" ")
         v.text(key, shown, st)
         return
     }
-    let st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR), color: .Some(t.text) })
+    let st = v.style(ui.Style { font: app.ui_font(s, font_pt, ui.FACE_REGULAR), color: .Some(t.text) })
     let shown: str = tok.text.clone()
     shown.push(" ")
     v.text(key, shown, st)
@@ -675,8 +715,8 @@ priv fn draw_task(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, li
         app.icon(mut v, icon_key, if checked { .Check } else { .Box }, if checked { t.accent } else { t.muted })
         v.col("task-body", ui.Box { w: .Fill }) { mut v =>
             if checked {
-                let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
-                app.draw_wrapped(mut v, "task-txt", app.wrap_px(s, mut v, rest, ui.Font.sized(15.0, ui.FACE_REGULAR)), muted)
+                let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, s.font_pt, ui.FACE_REGULAR) })
+                app.draw_wrapped(mut v, "task-txt", app.wrap_px(s, mut v, rest, app.ui_font(s, s.font_pt, ui.FACE_REGULAR)), muted)
             } else {
                 app.draw_inline_line(s, mut v, t, i, rest)
             }
@@ -684,7 +724,7 @@ priv fn draw_task(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, li
     }
 }
 
-priv fn draw_table(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, text: str) {
+priv fn draw_table(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, text: str) {
     let key: str = "tb"
     std.text.push_u64(mut key, i)
     v.col(key, ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
@@ -704,7 +744,7 @@ priv fn draw_table(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, text: str) {
                     let cell_key: str = row.clone()
                     cell_key.push("-")
                     std.text.push_u64(mut cell_key, c)
-                    let face = if header { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+                    let face = app.face(s, if header { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
                     let st = v.style(ui.Style { font: ui.Font.sized(14.0, face), color: .Some(if header { t.text } else { t.muted }) })
                     v.text_box(cell_key, cells[c].clone(), .Fill, .Hug, st)
                 }
@@ -756,12 +796,12 @@ priv fn find_close(s: str, at: u64) -> Option<u64> {
     } catch { std.NotFound => .None }
 }
 
-priv fn draw_code(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, lang: str, code: str) {
+priv fn draw_code(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, lang: str, code: str) {
     let box = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(8.0), color: .Some(t.text) })
     let key: str = "code"
     std.text.push_u64(mut key, i)
     v.col(key, ui.Box { style: box, gap: 2.0 }) { mut v =>
-        if !lang.is_empty() { v.label(lang) }
+        if !lang.is_empty() { v.label_styled(lang, app.ink(s, mut v, t)) }
         let lexer = syntax.start(if lang.is_empty() { "text" } else { lang.clone() })
         let lines = code.lines()
         for n in 0..lines.len() {
@@ -771,7 +811,7 @@ priv fn draw_code(mut v: ui.View<app.Msg>, t: ui.Theme, i: u64, lang: str, code:
             syntax.lex_line(mut lexer, line, mut spans)
             let row: str = "cl"
             std.text.push_u64(mut row, n)
-            v.text_box(row, line, .Fill, .Hug, app.ink(mut v, t))
+            v.text_box(row, line, .Fill, .Hug, app.ink(s, mut v, t))
         }
     }
 }
@@ -781,32 +821,32 @@ priv fn draw_right(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
     if !s.show_right { return }
     v.col("right", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
         v.row("bl-row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            v.text("bl", "Backlinks", app.ink(mut v, t))
-            app.icon_button(mut v, t, "hide-right", "ic-hide-right", .Right, "Hide backlinks", .ToggleRight)
+            v.text("bl", app.tr(s, "Backlinks"), app.ink(s, mut v, t))
+            app.icon_button(mut v, t, "hide-right", "ic-hide-right", .Right, app.tr(s, "Hide backlinks"), .ToggleRight)
         }
         let path = app.active_path(s)
         if !path.is_empty() {
             let backs = s.ix.backlinks(path)
             if backs.len() == 0 {
                 let muted = v.style(ui.Style { color: .Some(t.muted) })
-                v.label_styled("No backlinks", muted)
+                v.label_styled(app.tr(s, "No backlinks"), muted)
             }
             for src in backs {
                 let st = app.chip(mut v, t, false)
                 v.row(src.clone(), ui.Box { gap: 6.0, align: .Center, w: .Fill, style: st }) { mut v =>
                     v.on_click(app.Msg.Open { path: src.clone() })
                     v.describe_click_label(src)
-                    v.text_box("bl-name", vault.basename(src), .Fill, .Hug, app.ink(mut v, t))
+                    v.text_box("bl-name", vault.basename(src), .Fill, .Hug, app.ink(s, mut v, t))
                 }
             }
-            v.text("ol", "Outline", app.ink(mut v, t))
+            v.text("ol", app.tr(s, "Outline"), app.ink(s, mut v, t))
             for h in vault.headings(s.source) {
                 let pad_l: f32 = if h.level <= 1 { 4.0 } else { 4.0 + (h.level - 1).to_f32() * 10.0 }
                 let st = app.chip(mut v, t, false)
                 let key: str = "ol-"
                 key.push(h.text)
                 v.row(key, ui.Box { w: .Fill, style: st, pad: ui.Insets { left: pad_l, top: 3.0, right: 6.0, bottom: 3.0 } }) { mut v =>
-                    v.label_styled(h.text, app.ink(mut v, t))
+                    v.label_styled(h.text, app.ink(s, mut v, t))
                 }
             }
         }
@@ -820,13 +860,16 @@ priv fn draw_status(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
         let chars = s.source.len()
         let backs = s.ix.backlinks(app.active_path(s)).len()
         let path = app.active_path(s)
-        let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
         v.label_styled(if path.is_empty() { s.status } else { path }, muted)
         v.rect("status-gap", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
-        v.label_styled("$backs backlinks", muted)
-        v.label_styled("$words words", muted)
-        v.label_styled("$chars characters", muted)
-        if s.dirty { v.label_styled("Unsaved", muted) }
+        let back_word = app.tr(s, "backlinks")
+        let word_word = app.tr(s, "words")
+        let char_word = app.tr(s, "characters")
+        v.label_styled("$backs $back_word", muted)
+        v.label_styled("$words $word_word", muted)
+        v.label_styled("$chars $char_word", muted)
+        if s.dirty { v.label_styled(app.tr(s, "Unsaved"), muted) }
     }
 }
 
@@ -870,7 +913,7 @@ priv fn draw_graph(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
                 v.on_click(app.Msg.Open { path: p.clone() })
                 v.describe_click_label(p)
                 app.icon(mut v, icon_key, .File, t.muted)
-                v.text_box("g-name", vault.basename(p), .Hug, .Hug, app.ink(mut v, t))
+                v.text_box("g-name", vault.basename(p), .Hug, .Hug, app.ink(s, mut v, t))
             }
         }
     }
@@ -897,14 +940,14 @@ priv fn draw_overlay(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
                     .None => {}
                     .Confirm => {
                         let deleting = s.status == "Delete note?"
-                        v.label(if deleting { "Delete this note?" } else { "Discard unsaved changes?" })
+                        v.label_styled(app.tr(s, if deleting { "Delete this note?" } else { "Discard unsaved changes?" }), app.ink(s, mut v, t))
                         v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
-                            app.chrome_button(mut v, t, "yes", "ic-yes", if deleting { .Trash } else { .Close }, if deleting { "Delete" } else { "Discard" }, true, .ConfirmYes)
-                            app.chrome_button(mut v, t, "no", "ic-no", .Close, if deleting { "Cancel" } else { "Keep editing" }, false, .ConfirmNo)
+                            app.chrome_button(s, mut v, t, "yes", "ic-yes", if deleting { .Trash } else { .Close }, app.tr(s, if deleting { "Delete" } else { "Discard" }), true, .ConfirmYes)
+                            app.chrome_button(s, mut v, t, "no", "ic-no", .Close, app.tr(s, if deleting { "Cancel" } else { "Keep editing" }), false, .ConfirmNo)
                         }
                     }
                     .Switcher => {
-                        v.field("q", "Find or create a note", s.query, app.field_spec(mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
+                        v.field("q", app.tr(s, "Find or create a note"), s.query, app.field_spec(s, mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
                         for path in s.ix.switcher(s.query) {
                             let st = app.chip(mut v, t, false)
                             let title = vault.basename(path)
@@ -913,9 +956,9 @@ priv fn draw_overlay(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
                                 v.on_click(app.Msg.Open { path: path.clone() })
                                 v.describe_click_label(path)
                                 v.col("sw-copy", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                                    v.text_box("sw-name", title, .Fill, .Hug, app.ink(mut v, t))
+                                    v.text_box("sw-name", title, .Fill, .Hug, app.ink(s, mut v, t))
                                     if !dir.is_empty() {
-                                        let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                                        let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
                                         v.text_box("sw-path", dir, .Fill, .Hug, muted)
                                     }
                                 }
@@ -923,7 +966,7 @@ priv fn draw_overlay(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
                         }
                     }
                     .Search => {
-                        v.field("q", "Search notes", s.query, app.field_spec(mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
+                        v.field("q", app.tr(s, "Search notes"), s.query, app.field_spec(s, mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
                         for hit in s.ix.search(s.query) {
                             let label: str = hit.path.clone()
                             label.push(": ")
@@ -932,39 +975,116 @@ priv fn draw_overlay(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
                             v.col(hit.path.clone(), ui.Box { gap: 1.0, w: .Fill, style: st }) { mut v =>
                                 v.on_click(app.Msg.Open { path: hit.path.clone() })
                                 v.describe_click_label(label)
-                                v.text_box("se-name", vault.basename(hit.path), .Fill, .Hug, app.ink(mut v, t))
-                                let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                                v.text_box("se-name", vault.basename(hit.path), .Fill, .Hug, app.ink(s, mut v, t))
+                                let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
                                 v.text_box("se-snip", hit.snippet, .Fill, .Hug, muted)
                             }
                         }
                     }
+                    .Settings => {}
+                    .History => {}
+                    .Export => {}
                     .Palette => {
-                        v.field("q", "Type a command", s.query, app.field_spec(mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
-                        for name in app.commands(s.query) {
+                        v.field("q", app.tr(s, "Type a command"), s.query, app.field_spec(s, mut v, t, 36.0), |move text| app.Msg.Query { text: move text })
+                        for name in app.commands(s.lang, s.query) {
+                            let shown = app.tr(s, name)
                             let st = app.chip(mut v, t, false)
                             v.row(name.clone(), ui.Box { gap: 6.0, align: .Center, w: .Fill, style: st }) { mut v =>
                                 v.on_click(app.Msg.Run { name: name.clone() })
-                                v.describe_click_label(name)
-                                v.text_box("cmd-name", name, .Fill, .Hug, app.ink(mut v, t))
+                                v.describe_click_label(shown)
+                                v.text_box("cmd-name", shown, .Fill, .Hug, app.ink(s, mut v, t))
                             }
                         }
                     }
                 }
-                app.chrome_button(mut v, t, "close-ov", "ic-close-ov", .Close, "Close", false, .HideOverlay)
+                app.chrome_button(s, mut v, t, "close-ov", "ic-close-ov", .Close, app.tr(s, "Close"), false, .HideOverlay)
             }
             v.spacer("ov-bottom", .Fixed { pt: 0.0 }, .Fill)
         }
     }
 }
 
-pub fn commands(query: str) -> Vec<str> {
-    let all: Vec<str> = ["Save", "Toggle mode", "Toggle theme", "Toggle split", "Toggle graph", "Toggle left sidebar", "Toggle right sidebar", "Quick switcher", "Search", "New note", "New folder"]
+pub fn commands(lang: str, query: str) -> Vec<str> {
+    let all: Vec<str> = ["Save", "Toggle mode", "Toggle theme", "Toggle split", "Toggle graph", "Toggle left sidebar", "Toggle right sidebar", "Quick switcher", "Search", "Open settings", "New note", "New folder", "History", "Dictate", "Export"]
     if query.trim().is_empty() { return all }
+    let shown: Vec<str> = []
+    for name in all { shown.push(app.t(lang, name)) }
     let m = fuzzy.Matcher.new(.Insensitive)
-    let ranked = m.rank_lines(query, all.view_of(), 16, .Fuzzy)
+    let ranked = m.rank_lines(query, shown.view_of(), 16, .Fuzzy)
     let out: Vec<str> = []
     for r in ranked {
         if r.index < all.len() { out.push(all[r.index].clone()) }
     }
+    if out.len() == 0 {
+        let ranked_en = m.rank_lines(query, all.view_of(), 16, .Fuzzy)
+        for r in ranked_en {
+            if r.index < all.len() { out.push(all[r.index].clone()) }
+        }
+    }
     out
+}
+
+priv fn draw_history(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let scrim_a: f32 = if s.dark { 0.56 } else { 0.36 }
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 8.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
+    v.stack("hist-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.rect("hist-back", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.HideOverlay)
+        v.col("hist-center", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.spacer("hist-top", .Fixed { pt: 0.0 }, .Fixed { pt: 72.0 })
+            v.col("hist-panel", ui.Box { w: .Fixed { pt: 560.0 }, max_w: 560.0, h: .Fixed { pt: 420.0 }, style: panel, gap: 8.0 }) { mut v =>
+                v.text("hist-title", app.tr(s, "Document history"), app.ink(s, mut v, t))
+                let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
+                v.label_styled(app.tr(s, "Step through saved versions of this note."), muted)
+                let stamp: str = ""
+                std.text.push_u64(mut stamp, if s.history.len() == 0 { 0 } else { s.history_at + 1 })
+                stamp.push(" / ")
+                std.text.push_u64(mut stamp, s.history.len())
+                v.label_styled(stamp, muted)
+                v.row("hist-nav", ui.Box { gap: 8.0 }) { mut v =>
+                    app.chrome_button(s, mut v, t, "hist-old", "ic-hist-old", .Left, app.tr(s, "Older"), false, .HistoryOlder)
+                    app.chrome_button(s, mut v, t, "hist-new", "ic-hist-new", .Right, app.tr(s, "Newer"), false, .HistoryNewer)
+                    app.chrome_button(s, mut v, t, "hist-restore", "ic-hist-restore", .Save, app.tr(s, "Restore this version"), true, .HistoryRestore)
+                }
+                let preview = if s.history.len() == 0 || s.history_at >= s.history.len() { s.source.clone() } else { s.history[s.history_at].clone() }
+                v.scroll("hist-body", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                    let lines = preview.lines()
+                    for i in 0..lines.len() {
+                        let key: str = "hv"
+                        std.text.push_u64(mut key, i)
+                        v.text_box(key, lines[i].clone(), .Fill, .Hug, app.ink(s, mut v, t))
+                    }
+                }
+                app.chrome_button(s, mut v, t, "hist-close", "ic-hist-close", .Close, app.tr(s, "Close"), false, .HideOverlay)
+            }
+            v.spacer("hist-bottom", .Fixed { pt: 0.0 }, .Fill)
+        }
+    }
+}
+
+priv fn draw_export(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let scrim_a: f32 = if s.dark { 0.56 } else { 0.36 }
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 8.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
+    v.stack("exp-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.rect("exp-back", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.HideOverlay)
+        v.col("exp-center", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.spacer("exp-top", .Fixed { pt: 0.0 }, .Fixed { pt: 72.0 })
+            v.col("exp-panel", ui.Box { w: .Fixed { pt: 420.0 }, max_w: 420.0, style: panel, gap: 8.0 }) { mut v =>
+                v.text("exp-title", app.tr(s, "Export note"), app.ink(s, mut v, t))
+                let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 13.0, ui.FACE_REGULAR) })
+                v.label_styled(app.tr(s, "Choose a format for the open note."), muted)
+                v.row("exp-picks", ui.Box { gap: 8.0 }) { mut v =>
+                    app.chrome_button(s, mut v, t, "exp-md", "ic-exp-md", .File, app.tr(s, "Markdown"), false, .ExportAs { kind: "md" })
+                    app.chrome_button(s, mut v, t, "exp-html", "ic-exp-html", .File, app.tr(s, "HTML"), false, .ExportAs { kind: "html" })
+                    app.chrome_button(s, mut v, t, "exp-pdf", "ic-exp-pdf", .File, app.tr(s, "PDF"), false, .ExportAs { kind: "pdf" })
+                    app.chrome_button(s, mut v, t, "exp-docx", "ic-exp-docx", .File, app.tr(s, "Word"), false, .ExportAs { kind: "docx" })
+                }
+                app.chrome_button(s, mut v, t, "exp-close", "ic-exp-close", .Close, app.tr(s, "Close"), false, .HideOverlay)
+            }
+            v.spacer("exp-bottom", .Fixed { pt: 0.0 }, .Fill)
+        }
+    }
 }

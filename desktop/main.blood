@@ -8,6 +8,23 @@ pub struct Host {
     pub stamp: str
 }
 
+priv fn cjk_font() -> str needs { std.sys.Fs } {
+    let paths: Vec<str> = [
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "C:/Windows/Fonts/YuGothR.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/msgothic.ttc"
+    ]
+    for path in paths {
+        if std.sys.Fs.exists(path) catch { std.sys.IoError => false } { return path.clone() }
+    }
+    ""
+}
+
 priv fn sample_root() -> str needs { std.sys.Fs } {
     if std.sys.Fs.exists("sample-vault") catch { std.sys.IoError => false } {
         return "sample-vault"
@@ -34,11 +51,131 @@ priv fn write_last(root: str) needs { std.sys.Env, std.sys.Fs } {
     try { std.sys.write_text(std.path.join(dir, "last"), root)? } catch { std.sys.IoError => () }
 }
 
+priv fn settings_file() -> str needs { std.sys.Env } {
+    std.path.join(desktop.config_path(), "settings")
+}
+
+priv fn load_settings(mut s: app.State) needs { std.sys.Env, std.sys.Fs } {
+    let path = desktop.settings_file()
+    try {
+        app.apply_settings(mut s, std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError => {}
+        std.Malformed => {}
+    }
+}
+
+priv fn save_settings(s: app.State) needs { std.sys.Env, std.sys.Fs } {
+    let dir = desktop.config_path()
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError => return }
+    try { std.sys.write_text(desktop.settings_file(), app.settings_blob(s))? } catch { std.sys.IoError => () }
+}
+
+priv fn history_file(root: str, note: str) -> str {
+    std.path.join(std.path.join(root, ".bloodstone/history"), "$note.hist")
+}
+
+priv fn load_history(mut s: app.State) needs { std.sys.Fs } {
+    if !app.take_history_load(mut s) { return }
+    let path = app.active_path(s)
+    if path.is_empty() || s.vault_root.is_empty() { return }
+    let file = desktop.history_file(s.vault_root, path)
+    try {
+        app.load_history_blob(mut s, std.sys.Fs.read_text(file)?)
+    } catch {
+        std.sys.IoError => {}
+        std.Malformed => {}
+    }
+}
+
+priv fn save_history(s: app.State) needs { std.sys.Fs } {
+    let path = app.active_path(s)
+    if path.is_empty() || s.vault_root.is_empty() { return }
+    let file = desktop.history_file(s.vault_root, path)
+    let parent = try { std.path.parent(file)? } catch { std.NotFound => s.vault_root.clone() }
+    try { std.sys.Fs.make_dir_all(parent)? } catch { std.sys.IoError => return }
+    try { std.sys.write_text(file, app.history_blob(s.history))? } catch { std.sys.IoError => () }
+}
+
+priv fn dictate_cache() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    std.path.join(std.path.join(home, ".cache"), "bloodstone")
+}
+
+priv fn start_dictate(s: app.State) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let dir = desktop.dictate_cache()
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError => () }
+    let script: str = "python3 desktop/dictate.py "
+    script.push(app.speech_lang(s.lang))
+    script.push(" >/dev/null 2>&1 &")
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push(script)
+    try {
+        let _out = std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError => {}
+        std.sys.Nonzero => {}
+    }
+}
+
+priv fn poll_dictate(mut s: app.State) needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if !s.listening { return }
+    let dir = desktop.dictate_cache()
+    let ready = std.path.join(dir, "dictate.ready")
+    let fail = std.path.join(dir, "dictate.fail")
+    if std.sys.Fs.exists(ready) catch { std.sys.IoError => false } {
+        let text = try { std.sys.Fs.read_text(std.path.join(dir, "dictate.txt"))? } catch {
+            std.sys.IoError => ""
+            std.Malformed => ""
+        }
+        app.apply_dictate(mut s, text)
+        try { std.os.remove_all(ready)? } catch { std.os.Errno => () }
+        return
+    }
+    if std.sys.Fs.exists(fail) catch { std.sys.IoError => false } {
+        s.listening = false
+        s.status = "Dictation failed"
+        try { std.os.remove_all(fail)? } catch { std.os.Errno => () }
+    }
+}
+
+priv fn export_note(mut s: app.State) needs { std.sys.Process, std.sys.Fs } {
+    let .Some(job) = app.take_export(mut s) else { return }
+    let cmd = std.sys.command("zenity")
+    cmd.args.push("--file-selection")
+    cmd.args.push("--save")
+    cmd.args.push("--confirm-overwrite")
+    let filename: str = "--filename="
+    filename.push(job.1)
+    cmd.args.push(filename)
+    let dest = try {
+        let out = std.sys.Process.run(cmd)?
+        out.stdout.trim().clone()
+    } catch {
+        std.sys.IoError => ""
+        std.sys.Nonzero => ""
+    }
+    if dest.is_empty() {
+        s.status = "Export cancelled"
+        return
+    }
+    let bytes = app.export_bytes(job.0, job.2, s.source)
+    let wrote = true
+    try { std.sys.Fs.write_atomic(dest, bytes.view_of())? } catch {
+        std.sys.IoError => wrote = false
+    }
+    s.status = if wrote { "Exported" } else { "Export failed" }
+}
+
 priv fn load_root(root: str) -> app.State needs { std.sys.Fs, std.sys.Env } {
     try {
         let ix = vault.load(root)?
         desktop.write_last(root)
-        app.State.from_index(root, move ix)
+        let s = app.State.from_index(root, move ix)
+        desktop.load_settings(mut s)
+        desktop.load_history(mut s)
+        s
     } catch {
         vault.IoError.Failed => desktop.open_failed(root)
         vault.IoError.Missing => desktop.open_failed(root)
@@ -46,10 +183,11 @@ priv fn load_root(root: str) -> app.State needs { std.sys.Fs, std.sys.Env } {
     }
 }
 
-priv fn open_failed(root: str) -> app.State {
+priv fn open_failed(root: str) -> app.State needs { std.sys.Env, std.sys.Fs } {
     let s = app.State.empty()
     s.status = "Could not open vault"
     s.path_draft = root.clone()
+    desktop.load_settings(mut s)
     s
 }
 
@@ -67,7 +205,7 @@ priv fn zenity_dir() -> str needs { std.sys.Process } {
     }
 }
 
-priv fn flush(mut h: desktop.Host) needs { std.sys.Fs, std.os.Libc } {
+priv fn flush(mut h: desktop.Host) needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process } {
     if app.take_save(mut h.app) is .Some(pair) {
         try { vault.save(h.app.vault_root, pair.0, pair.1)? } catch {
             vault.IoError.Failed => h.app.status = "Save failed"
@@ -89,6 +227,18 @@ priv fn flush(mut h: desktop.Host) needs { std.sys.Fs, std.os.Libc } {
                 let body = vault.read_note(h.app.vault_root, h.app.fs_path)?
                 vault.save(h.app.vault_root, h.app.fs_dest, body)?
                 std.os.remove_all(std.path.join(h.app.vault_root, h.app.fs_path))?
+                let old_hist = desktop.history_file(h.app.vault_root, h.app.fs_path)
+                if std.sys.Fs.exists(old_hist) catch { std.sys.IoError => false } {
+                    let blob = try { std.sys.Fs.read_text(old_hist)? } catch {
+                        std.sys.IoError => ""
+                        std.Malformed => ""
+                    }
+                    let new_hist = desktop.history_file(h.app.vault_root, h.app.fs_dest)
+                    let parent = try { std.path.parent(new_hist)? } catch { std.NotFound => h.app.vault_root.clone() }
+                    try { std.sys.Fs.make_dir_all(parent)? } catch { std.sys.IoError => () }
+                    try { std.sys.write_text(new_hist, blob)? } catch { std.sys.IoError => () }
+                    try { std.os.remove_all(old_hist)? } catch { std.os.Errno => () }
+                }
             } catch {
                 vault.IoError.Failed => h.app.status = "Rename failed"
                 vault.IoError.Missing => h.app.status = "Rename failed"
@@ -98,6 +248,7 @@ priv fn flush(mut h: desktop.Host) needs { std.sys.Fs, std.os.Libc } {
         }
         .Delete => {
             try { std.os.remove_all(std.path.join(h.app.vault_root, h.app.fs_path))? } catch { std.os.Errno => h.app.status = "Delete failed" }
+            try { std.os.remove_all(desktop.history_file(h.app.vault_root, h.app.fs_path))? } catch { std.os.Errno => () }
         }
         .Mkdir => {
             try { vault.mkdir(h.app.vault_root, h.app.fs_path)? } catch {
@@ -108,6 +259,11 @@ priv fn flush(mut h: desktop.Host) needs { std.sys.Fs, std.os.Libc } {
         }
         .Reload => desktop.reload(mut h)
     }
+    desktop.load_history(mut h.app)
+    if app.take_history_save(mut h.app) { desktop.save_history(h.app) }
+    if app.take_dictate(mut h.app) { desktop.start_dictate(h.app) }
+    desktop.export_note(mut h.app)
+    desktop.poll_dictate(mut h.app)
     desktop.refresh_stamp(mut h)
 }
 
@@ -162,6 +318,7 @@ fn on(mut h: desktop.Host, move msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) needs 
         .Tick => {
             h.tick_armed = false
             desktop.poll_watch(mut h)
+            desktop.poll_dictate(mut h.app)
         }
         .LoadVault { path } => {
             let root = if path.trim().is_empty() { desktop.zenity_dir() } else { path.trim().clone() }
@@ -199,6 +356,7 @@ fn on(mut h: desktop.Host, move msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) needs 
                 h.app.overlay = .None
             } else {
                 app.on(mut h.app, .ConfirmYes, mut inner)
+                desktop.flush(mut h)
             }
         }
         other => {
@@ -207,6 +365,7 @@ fn on(mut h: desktop.Host, move msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) needs 
             desktop.flush(mut h)
         }
     }
+    if app.take_settings(mut h.app) { desktop.save_settings(h.app) }
     desktop.arm_tick(mut h, mut cmds)
 }
 
@@ -222,7 +381,7 @@ priv fn poll_watch(mut h: desktop.Host) needs { std.sys.Fs, std.sys.Clock, std.o
         vault.IoError.UnsafePath => changed = true
     }
     try {
-        let w = watch.Watch.open(watch.Config { ignore: [".obsidian", ".git"], coalesce_ms: 50, gitignore: false })?
+            let w = watch.Watch.open(watch.Config { ignore: [".obsidian", ".git", ".bloodstone"], coalesce_ms: 50, gitignore: false })?
         if w.attach(h.app.vault_root) is .Some(_) {
             let events: Vec<watch.Event> = []
             let n = try { w.next_batch(mut events, 0)? } catch { std.sys.IoError => 0 }
@@ -245,7 +404,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Lib
             if !last.is_empty() && (std.sys.Fs.exists(last) catch { std.sys.IoError => false }) { last }
             else { desktop.sample_root() }
         }
-        let app_state = if root.is_empty() { app.State.empty() } else { desktop.load_root(root) }
+        let app_state = if root.is_empty() {
+            let s = app.State.empty()
+            desktop.load_settings(mut s)
+            s
+        } else { desktop.load_root(root) }
         let host = desktop.Host { app: app_state, watching: false, tick_armed: false, stamp: "" }
         desktop.open_watch(mut host)
         return desktop.run_window(host)
@@ -277,6 +440,7 @@ priv fn run_window(move host: desktop.Host) -> u8 needs { ui.WindowHost, std.sys
     defer r.close()
     let s = move host
     let opened = false
+    let fonts_ready = false
     let clean = true
     defer { if !clean { r.abort_turn() } }
     while !r.should_exit() {
@@ -287,6 +451,14 @@ priv fn run_window(move host: desktop.Host) -> u8 needs { ui.WindowHost, std.sys
         if !opened {
             if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
             opened = true
+        }
+        if !fonts_ready {
+            let font = desktop.cjk_font()
+            if !font.is_empty() {
+                r.font(ui.FACE_USER, font, 0u8)
+                s.app.ui_face = ui.FACE_USER
+            }
+            fonts_ready = true
         }
         let pump = r.begin_pre_shell()
         loop {

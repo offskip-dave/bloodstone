@@ -20,16 +20,26 @@ pub fn on(mut s: app.State, move msg: app.Msg, mut _cmds: ui.Cmds<app.Msg>) {
             if !s.reading { app.sync_source(mut s) }
             s.reading = !s.reading
         }
-        .ToggleTheme => s.dark = !s.dark
+        .ToggleTheme => {
+            s.dark = !s.dark
+            s.want_settings = true
+        }
         .ToggleSplit => {
             s.split = !s.split
             if s.split && s.split_path.is_empty() { s.split_path = app.active_path(s) }
         }
         .ToggleGraph => s.show_graph = !s.show_graph
-        .ToggleLeft => s.show_left = !s.show_left
-        .ToggleRight => s.show_right = !s.show_right
+        .ToggleLeft => {
+            s.show_left = !s.show_left
+            s.want_settings = true
+        }
+        .ToggleRight => {
+            s.show_right = !s.show_right
+            s.want_settings = true
+        }
         .Save => {
             app.sync_source(mut s)
+            app.push_history(mut s)
             s.want_save = true
             s.dirty = false
             s.status = "Saved"
@@ -55,9 +65,113 @@ pub fn on(mut s: app.State, move msg: app.Msg, mut _cmds: ui.Cmds<app.Msg>) {
         .ShowSwitcher => { s.overlay = .Switcher; s.query = "" }
         .ShowPalette => { s.overlay = .Palette; s.query = "" }
         .ShowSearch => { s.overlay = .Search; s.query = "" }
+        .ShowSettings => {
+            s.overlay = .Settings
+            s.settings_filter = ""
+            s.lang_menu = false
+        }
+        .PickSettings { page } => {
+            s.settings_page = page
+            s.lang_menu = false
+        }
+        .SettingsFilter { text } => s.settings_filter = text
+        .SetScheme { dark } => {
+            s.dark = dark
+            s.want_settings = true
+        }
+        .SetAccent { index } => {
+            s.accent = if index > 4 { 0 } else { index }
+            s.want_settings = true
+        }
+        .SetFont { size } => {
+            let clamped = if size < 13 { 13 } else if size > 21 { 21 } else { size }
+            s.font_pt = clamped.to_f32()
+            s.want_settings = true
+        }
+        .SetReadable { on } => {
+            s.readable = on
+            s.want_settings = true
+        }
+        .SetDefaultReading { reading } => {
+            s.default_reading = reading
+            s.want_settings = true
+        }
+        .SetRibbon { on } => {
+            s.show_ribbon = on
+            s.want_settings = true
+        }
+        .SetStatusBar { on } => {
+            s.show_status = on
+            s.want_settings = true
+        }
+        .SetConfirmDelete { on } => {
+            s.confirm_delete = on
+            s.want_settings = true
+        }
+        .SetNewInFolder { on } => {
+            s.new_in_folder = on
+            s.want_settings = true
+        }
+        .SetLang { code } => {
+            if app.lang_ok(code) {
+                s.lang = code
+                s.want_settings = true
+            }
+            s.lang_menu = false
+        }
+        .ToggleLangMenu => s.lang_menu = !s.lang_menu
+        .ShowHistory => {
+            if app.active_path(s).is_empty() {
+                s.status = "No note open"
+                return
+            }
+            if s.history.len() == 0 { app.seed_history(mut s) }
+            let last = s.history[s.history.len() - 1].clone()
+            if last != s.source {
+                s.history.push(s.source.clone())
+            }
+            s.history_at = s.history.len() - 1
+            s.overlay = .History
+            s.want_history = true
+        }
+        .HistoryOlder => app.step_history(mut s, true)
+        .HistoryNewer => app.step_history(mut s, false)
+        .HistoryRestore => app.restore_history(mut s)
+        .ShowExport => {
+            if app.active_path(s).is_empty() {
+                s.status = "No note open"
+                return
+            }
+            s.overlay = .Export
+        }
+        .ExportAs { kind } => {
+            if app.active_path(s).is_empty() { return }
+            s.want_export = kind.clone()
+            let name = vault.basename(app.active_path(s))
+            let stem = if name.ends_with(".md") {
+                let n = name.len()
+                if n >= 3 { name[0..n - 3].clone() } else { name.clone() }
+            } else { name.clone() }
+            s.export_name = stem
+            s.export_name.push(".")
+            s.export_name.push(app.export_ext(kind))
+            s.overlay = .None
+        }
+        .StartDictate => {
+            if app.active_path(s).is_empty() {
+                s.status = "No note open"
+                return
+            }
+            s.want_dictate = true
+            s.listening = true
+            s.reading = false
+            s.status = "Listening…"
+        }
+        .DictateText { text } => app.apply_dictate(mut s, text)
         .HideOverlay => {
             s.overlay = .None
             s.naming = false
+            s.lang_menu = false
         }
         .Run { name } => app.run_command(mut s, name)
         .ConfirmYes => {
@@ -77,6 +191,10 @@ pub fn on(mut s: app.State, move msg: app.Msg, mut _cmds: ui.Cmds<app.Msg>) {
         .RenameNote => app.rename_note(mut s)
         .DeleteNote => app.delete_note(mut s)
         .AskDelete => {
+            if !s.confirm_delete {
+                app.delete_note(mut s)
+                return
+            }
             s.pending_open = app.active_path(s)
             s.overlay = .Confirm
             s.status = "Delete note?"
@@ -142,18 +260,43 @@ priv fn run_command(mut s: app.State, name: str) {
             app.on(mut s, .Save, mut cmds)
         }
         "Toggle mode" => s.reading = !s.reading,
-        "Toggle theme" => s.dark = !s.dark,
+        "Toggle theme" => {
+            s.dark = !s.dark
+            s.want_settings = true
+        }
         "Toggle split" => {
             let cmds = ui.Cmds.new()
             app.on(mut s, .ToggleSplit, mut cmds)
         }
         "Toggle graph" => s.show_graph = !s.show_graph,
-        "Toggle left sidebar" => s.show_left = !s.show_left,
-        "Toggle right sidebar" => s.show_right = !s.show_right,
+        "Toggle left sidebar" => {
+            s.show_left = !s.show_left
+            s.want_settings = true
+        }
+        "Toggle right sidebar" => {
+            s.show_right = !s.show_right
+            s.want_settings = true
+        }
+        "Open settings" => {
+            s.overlay = .Settings
+            s.settings_filter = ""
+        }
         "Quick switcher" => { s.overlay = .Switcher; s.query = "" }
         "Search" => { s.overlay = .Search; s.query = "" }
         "New note" => app.new_note(mut s),
         "New folder" => app.new_folder(mut s),
+        "History" => {
+            let cmds = ui.Cmds.new()
+            app.on(mut s, .ShowHistory, mut cmds)
+        }
+        "Dictate" => {
+            let cmds = ui.Cmds.new()
+            app.on(mut s, .StartDictate, mut cmds)
+        }
+        "Export" => {
+            let cmds = ui.Cmds.new()
+            app.on(mut s, .ShowExport, mut cmds)
+        }
         _ => {}
     }
 }
@@ -274,4 +417,71 @@ pub fn take_fs(mut s: app.State) -> app.FsOp {
     let op = s.fs_op
     s.fs_op = .None
     op
+}
+
+pub fn take_dictate(mut s: app.State) -> bool {
+    if !s.want_dictate { return false }
+    s.want_dictate = false
+    true
+}
+
+pub fn take_export(mut s: app.State) -> Option<(str, str, str)> {
+    if s.want_export.is_empty() { return .None }
+    let kind = s.want_export.clone()
+    s.want_export = ""
+    let title = vault.basename(app.active_path(s))
+    .Some((kind, s.export_name.clone(), app.export_title(title)))
+}
+
+priv fn export_title(name: str) -> str {
+    if name.ends_with(".md") {
+        let n = name.len()
+        if n >= 3 { return name[0..n - 3].clone() }
+    }
+    name.clone()
+}
+
+pub fn take_history_save(mut s: app.State) -> bool {
+    if !s.want_history { return false }
+    s.want_history = false
+    true
+}
+
+pub fn take_history_load(mut s: app.State) -> bool {
+    if !s.want_history_load { return false }
+    s.want_history_load = false
+    true
+}
+
+pub fn load_history_blob(mut s: app.State, blob: str) {
+    let versions = app.parse_history(blob)
+    if versions.len() == 0 {
+        app.seed_history(mut s)
+        return
+    }
+    s.history = versions
+    s.history_at = s.history.len() - 1
+}
+
+pub fn host_action(s: app.State) -> str {
+    let out: str = ""
+    if s.want_dictate { out.push("dictate\n") }
+    if !s.want_export.is_empty() {
+        out.push("export ")
+        out.push(s.want_export)
+        out.push(" ")
+        out.push(s.export_name)
+        out.push("\n")
+    }
+    if s.want_history {
+        out.push("history-save ")
+        out.push(app.active_path(s))
+        out.push("\n")
+    }
+    if s.want_history_load {
+        out.push("history-load ")
+        out.push(app.active_path(s))
+        out.push("\n")
+    }
+    out
 }

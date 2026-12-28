@@ -28,6 +28,10 @@ pub enum Icon {
     Close
     Box
     Check
+    Gear
+    Mic
+    History
+    Export
 }
 
 priv fn stroke(ink: ui.Color) -> ui.canvas.StrokeStyle {
@@ -206,6 +210,45 @@ priv fn paint_check(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
     app.line(mut ctx, 7.2, 10.6, 11.2, 5.4, ink)
 }
 
+priv fn paint_mic(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(8.0, 6.2), 2.6, 3.14159, 6.283185, app.stroke(ink))
+    app.line(mut ctx, 5.4, 6.2, 5.4, 8.4, ink)
+    app.line(mut ctx, 10.6, 6.2, 10.6, 8.4, ink)
+    ctx.arc(app.pt(8.0, 8.4), 2.6, 0.0, 3.14159, app.stroke(ink))
+    app.line(mut ctx, 8.0, 11.0, 8.0, 13.2, ink)
+    app.line(mut ctx, 5.6, 13.2, 10.4, 13.2, ink)
+}
+
+priv fn paint_history(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(8.0, 8.2), 5.2, 0.4, 5.6, app.stroke(ink))
+    app.line(mut ctx, 8.0, 8.2, 8.0, 5.4, ink)
+    app.line(mut ctx, 8.0, 8.2, 10.4, 9.4, ink)
+    app.line(mut ctx, 3.2, 4.2, 3.2, 7.0, ink)
+    app.line(mut ctx, 3.2, 4.2, 6.0, 4.2, ink)
+}
+
+priv fn paint_export(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    app.line(mut ctx, 8.0, 2.4, 8.0, 10.2, ink)
+    app.line(mut ctx, 8.0, 2.4, 5.6, 4.8, ink)
+    app.line(mut ctx, 8.0, 2.4, 10.4, 4.8, ink)
+    app.line(mut ctx, 3.4, 8.6, 3.4, 13.2, ink)
+    app.line(mut ctx, 12.6, 8.6, 12.6, 13.2, ink)
+    app.line(mut ctx, 3.4, 13.2, 12.6, 13.2, ink)
+}
+
+priv fn paint_gear(mut ctx: ui.canvas.Ctx, ink: ui.Color) {
+    ctx.arc(app.pt(8.0, 8.0), 2.4, 0.0, 6.283185, app.stroke(ink))
+    ctx.arc(app.pt(8.0, 8.0), 5.2, 0.0, 6.283185, app.stroke(ink))
+    app.line(mut ctx, 8.0, 1.6, 8.0, 3.4, ink)
+    app.line(mut ctx, 8.0, 12.6, 8.0, 14.4, ink)
+    app.line(mut ctx, 1.6, 8.0, 3.4, 8.0, ink)
+    app.line(mut ctx, 12.6, 8.0, 14.4, 8.0, ink)
+    app.line(mut ctx, 3.4, 3.4, 4.7, 4.7, ink)
+    app.line(mut ctx, 11.3, 11.3, 12.6, 12.6, ink)
+    app.line(mut ctx, 12.6, 3.4, 11.3, 4.7, ink)
+    app.line(mut ctx, 3.4, 12.6, 4.7, 11.3, ink)
+}
+
 pub fn paint_icon(mut ctx: ui.canvas.Ctx, kind: app.Icon, ink: ui.Color) {
     match kind {
         .Gem => app.paint_gem(mut ctx, ink)
@@ -233,6 +276,10 @@ pub fn paint_icon(mut ctx: ui.canvas.Ctx, kind: app.Icon, ink: ui.Color) {
         .Close => app.paint_close(mut ctx, ink)
         .Box => app.paint_box(mut ctx, ink)
         .Check => app.paint_check(mut ctx, ink)
+        .Gear => app.paint_gear(mut ctx, ink)
+        .Mic => app.paint_mic(mut ctx, ink)
+        .History => app.paint_history(mut ctx, ink)
+        .Export => app.paint_export(mut ctx, ink)
     }
 }
 

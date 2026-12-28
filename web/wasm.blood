@@ -4,6 +4,11 @@ namespace web
 pub struct Host {
     pub app: app.State
     pub surface: Option<ui.web.Surface<app.Msg>>
+    pub pending: str
+    pub has_pending: bool
+    pub export_bytes: Vec<u8>
+    pub export_file: str
+    pub action: str
 }
 
 extern service Hold {
@@ -21,13 +26,30 @@ priv fn boot_host() -> web.Host {
     web.Host {
         app: app.State.from_index("memory", web.sample_index())
         surface: .None
+        pending: ""
+        has_pending: false
+        export_bytes: []
+        export_file: ""
+        action: ""
     }
+}
+
+priv fn utf8_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let bytes: [u8] = s
+    for b in bytes { out.push(b) }
+    out
 }
 
 priv fn dummy_host() -> web.Host {
     web.Host {
         app: app.State.empty()
         surface: .None
+        pending: ""
+        has_pending: false
+        export_bytes: []
+        export_file: ""
+        action: ""
     }
 }
 
@@ -128,10 +150,16 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
 priv fn with_host_step(now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> bool needs { web.Hold, std.Unsafe } {
     web.with_host { mut host =>
         if host.surface is .None { return false }
+        if host.has_pending {
+            app.apply_settings(mut host.app, host.pending.clone())
+            host.has_pending = false
+            host.pending = ""
+        }
         let surface = std.mem.replace(mut host.surface, .None)
         let .Some(live) = surface else { return false }
         let frame = live.step(mut host.app, now_ns, kind, mods, a, b)
         web.flush_memory(mut host.app)
+        web.capture_action(mut host)
         host.surface = .Some(live)
         ui.web.write_header(frame, mut header) == 1
     }
@@ -169,6 +197,7 @@ priv fn with_host_edit(id: u64, time_ns: u64, basis: u64, command: u32, anchor: 
         let .Some(live) = surface else { return false }
         let ok = live.edit(mut host.app, id, time_ns, basis, command, anchor, caret, data)
         web.flush_memory(mut host.app)
+        web.capture_action(mut host)
         host.surface = .Some(live)
         ok
     }
@@ -314,7 +343,31 @@ pub fn vault_clear() {
     provide { web.Hold, std.Unsafe } {
         web.ensure()
         web.with_host { mut host =>
+            let dark = host.app.dark
+            let accent = host.app.accent
+            let font_pt = host.app.font_pt
+            let readable = host.app.readable
+            let default_reading = host.app.default_reading
+            let show_ribbon = host.app.show_ribbon
+            let show_status = host.app.show_status
+            let confirm_delete = host.app.confirm_delete
+            let new_in_folder = host.app.new_in_folder
+            let show_left = host.app.show_left
+            let show_right = host.app.show_right
+            let lang = host.app.lang.clone()
             host.app = app.State.from_index("memory", vault.Index.empty())
+            host.app.dark = dark
+            host.app.accent = accent
+            host.app.font_pt = font_pt
+            host.app.readable = readable
+            host.app.default_reading = default_reading
+            host.app.show_ribbon = show_ribbon
+            host.app.show_status = show_status
+            host.app.confirm_delete = confirm_delete
+            host.app.new_in_folder = new_in_folder
+            host.app.show_left = show_left
+            host.app.show_right = show_right
+            host.app.lang = lang
         }
     }
 }
@@ -337,7 +390,142 @@ pub fn vault_commit() {
         web.ensure()
         web.with_host { mut host =>
             let ix = web.copy_index(host.app.ix)
+            let dark = host.app.dark
+            let accent = host.app.accent
+            let font_pt = host.app.font_pt
+            let readable = host.app.readable
+            let default_reading = host.app.default_reading
+            let show_ribbon = host.app.show_ribbon
+            let show_status = host.app.show_status
+            let confirm_delete = host.app.confirm_delete
+            let new_in_folder = host.app.new_in_folder
+            let show_left = host.app.show_left
+            let show_right = host.app.show_right
+            let lang = host.app.lang.clone()
             host.app = app.State.from_index("memory", ix)
+            host.app.dark = dark
+            host.app.accent = accent
+            host.app.font_pt = font_pt
+            host.app.readable = readable
+            host.app.default_reading = default_reading
+            host.app.show_ribbon = show_ribbon
+            host.app.show_status = show_status
+            host.app.confirm_delete = confirm_delete
+            host.app.new_in_folder = new_in_folder
+            host.app.show_left = show_left
+            host.app.show_right = show_right
+            host.app.lang = lang
         }
     }
 }
+
+@export("settings_write")
+pub fn settings_write(data: [u8]) -> bool {
+    let blob = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host =>
+            host.pending = blob.clone()
+            host.has_pending = true
+            app.apply_settings(mut host.app, blob)
+        }
+        true
+    }
+}
+
+@export("settings_read")
+pub fn settings_read(mut out: [u8]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host =>
+            let bytes = web.utf8_bytes(app.settings_blob(host.app))
+            let n = if bytes.len() < out.len() { bytes.len() } else { out.len() }
+            for i in 0..n { out[i] = bytes[i] }
+            n.to_u32()
+        }
+    }
+}
+
+priv fn capture_action(mut host: web.Host) {
+    let out: str = ""
+    if app.take_dictate(mut host.app) {
+        out.push("dictate ")
+        out.push(app.speech_lang(host.app.lang))
+        out.push("\n")
+    }
+    if app.take_export(mut host.app) is .Some(job) {
+        host.export_bytes = app.export_bytes(job.0, job.2, host.app.source)
+        host.export_file = job.1.clone()
+        out.push("export ")
+        out.push(job.1)
+        out.push("\n")
+    }
+    if app.take_history_save(mut host.app) {
+        out.push("history-save ")
+        out.push(app.active_path(host.app))
+        out.push("\n")
+    }
+    if app.take_history_load(mut host.app) {
+        out.push("history-load ")
+        out.push(app.active_path(host.app))
+        out.push("\n")
+    }
+    if !out.is_empty() { host.action = out }
+}
+
+priv fn copy_out(bytes: Vec<u8>, mut out: [u8]) -> u32 {
+    let n = if bytes.len() < out.len() { bytes.len() } else { out.len() }
+    for i in 0..n { out[i] = bytes[i] }
+    n.to_u32()
+}
+
+@export("action_read")
+pub fn action_read(mut out: [u8]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host =>
+            let bytes = web.utf8_bytes(host.action)
+            host.action = ""
+            web.copy_out(bytes, mut out)
+        }
+    }
+}
+
+@export("history_blob")
+pub fn history_blob(mut out: [u8]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host =>
+            web.copy_out(web.utf8_bytes(app.history_blob(host.app.history)), mut out)
+        }
+    }
+}
+
+@export("history_write")
+pub fn history_write(data: [u8]) -> bool {
+    let blob = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host => app.load_history_blob(mut host.app, blob) }
+        true
+    }
+}
+
+@export("dictate_write")
+pub fn dictate_write(data: [u8]) -> bool {
+    let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host => app.apply_dictate(mut host.app, text) }
+        true
+    }
+}
+
+@export("export_read")
+pub fn export_read(mut out: [u8]) -> u32 {
+    provide { web.Hold, std.Unsafe } {
+        web.ensure()
+        web.with_host { mut host => web.copy_out(host.export_bytes, mut out) }
+    }
+}
+

@@ -1,0 +1,318 @@
+/// Markdown, HTML, PDF, and Word exports for the open note.
+namespace app
+
+pub fn export_ext(kind: str) -> str {
+    match kind {
+        "html" => "html"
+        "pdf" => "pdf"
+        "docx" => "docx"
+        _ => "md"
+    }
+}
+
+pub fn export_bytes(kind: str, title: str, body: str) -> Vec<u8> {
+    match kind {
+        "html" => app.utf8(app.export_html(title, body))
+        "pdf" => app.export_pdf(title, body)
+        "docx" => app.export_docx(title, body)
+        _ => app.utf8(body)
+    }
+}
+
+priv fn utf8(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let bytes: [u8] = text
+    for b in bytes { out.push(b) }
+    out
+}
+
+priv fn escape_html(text: str) -> str {
+    let out: str = ""
+    let bytes: [u8] = text
+    for b in bytes {
+        if b == 38 { out.push("&amp;") }
+        else if b == 60 { out.push("&lt;") }
+        else if b == 62 { out.push("&gt;") }
+        else {
+            let one: [u8] = [b]
+            out.push(try { std.text.from_utf8_slice(one)? } catch { std.Malformed => "" })
+        }
+    }
+    out
+}
+
+pub fn export_html(title: str, body: str) -> str {
+    let html: str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>"
+    html.push(app.escape_html(title))
+    html.push("</title><style>body{font:16px/1.5 sans-serif;max-width:720px;margin:40px auto;padding:0 16px;color:#18181b}pre{background:#f4f4f5;padding:12px;overflow:auto}code{font-family:ui-monospace,monospace}</style></head><body>")
+    html.push("<h1>")
+    html.push(app.escape_html(title))
+    html.push("</h1>")
+    let in_code: bool = false
+    for line in body.lines() {
+        if line.trim().starts_with("```") {
+            if in_code {
+                html.push("</code></pre>")
+                in_code = false
+            } else {
+                html.push("<pre><code>")
+                in_code = true
+            }
+            continue
+        }
+        if in_code {
+            html.push(app.escape_html(line))
+            html.push("\n")
+            continue
+        }
+        if line.starts_with("# ") {
+            html.push("<h1>")
+            html.push(app.escape_html(line[2..line.len()]))
+            html.push("</h1>")
+        } else if line.starts_with("## ") {
+            html.push("<h2>")
+            html.push(app.escape_html(line[3..line.len()]))
+            html.push("</h2>")
+        } else if line.starts_with("### ") {
+            html.push("<h3>")
+            html.push(app.escape_html(line[4..line.len()]))
+            html.push("</h3>")
+        } else if line.trim().is_empty() {
+            html.push("<p></p>")
+        } else {
+            html.push("<p>")
+            html.push(app.escape_html(line))
+            html.push("</p>")
+        }
+    }
+    if in_code { html.push("</code></pre>") }
+    html.push("</body></html>")
+    html
+}
+
+priv fn pdf_escape(text: str) -> str {
+    let out: str = ""
+    let bytes: [u8] = text
+    for b in bytes {
+        if b == 40 || b == 41 || b == 92 { out.push("\\") }
+        if b >= 32 && b < 127 {
+            let one: [u8] = [b]
+            out.push(try { std.text.from_utf8_slice(one)? } catch { std.Malformed => "" })
+        } else if b == 9 {
+            out.push(" ")
+        } else if b >= 128 {
+            out.push("?")
+        }
+    }
+    out
+}
+
+priv fn pdf_wrap(line: str) -> Vec<str> {
+    let escaped = app.pdf_escape(line)
+    if escaped.len() <= 90 { return [escaped] }
+    let out: Vec<str> = []
+    let bytes: [u8] = escaped
+    let i: u64 = 0
+    while i < bytes.len() {
+        let end = if i + 90 < bytes.len() { i + 90 } else { bytes.len() }
+        let slice = escaped[i..end].clone()
+        out.push(move slice)
+        i = end
+    }
+    out
+}
+
+priv fn pdf_pages(title: str, body: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for piece in app.pdf_wrap(title) { lines.push(piece.clone()) }
+    lines.push("")
+    for line in body.lines() {
+        let wrapped = app.pdf_wrap(line)
+        for piece in wrapped { lines.push(piece.clone()) }
+    }
+    let pages: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let content: str = "BT /F1 12 Tf 50 760 Td 14 TL "
+        let row: u64 = 0
+        while i < lines.len() && row < 48 {
+            if row > 0 { content.push("T* ") }
+            content.push("(")
+            content.push(lines[i])
+            content.push(") Tj ")
+            i += 1
+            row += 1
+        }
+        content.push("ET")
+        pages.push(content)
+    }
+    if pages.len() == 0 {
+        pages.push("BT /F1 12 Tf 50 760 Td ( ) Tj ET")
+    }
+    pages
+}
+
+priv fn pdf_obj(n: u64, body: str) -> str {
+    let out: str = ""
+    std.text.push_u64(mut out, n)
+    out.push(" 0 obj ")
+    out.push(body)
+    out.push(" endobj\n")
+    out
+}
+
+priv fn export_pdf(title: str, body: str) -> Vec<u8> {
+    let pages = app.pdf_pages(title, body)
+    let objects: Vec<str> = []
+    objects.push(app.pdf_obj(1, "<< /Type /Catalog /Pages 2 0 R >>"))
+    let kids: str = "["
+    for p in 0..pages.len() {
+        if p > 0 { kids.push(" ") }
+        let page_id = 4 + p * 2
+        std.text.push_u64(mut kids, page_id)
+        kids.push(" 0 R")
+    }
+    kids.push("]")
+    let pages_body: str = "<< /Type /Pages /Kids "
+    pages_body.push(kids)
+    pages_body.push(" /Count ")
+    std.text.push_u64(mut pages_body, pages.len())
+    pages_body.push(" >>")
+    objects.push(app.pdf_obj(2, pages_body))
+    objects.push(app.pdf_obj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
+    for p in 0..pages.len() {
+        let page_id = 4 + p * 2
+        let content_id = page_id + 1
+        let page_body: str = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents "
+        std.text.push_u64(mut page_body, content_id)
+        page_body.push(" 0 R /Resources << /Font << /F1 3 0 R >> >> >>")
+        objects.push(app.pdf_obj(page_id, page_body))
+        let stream: str = "<< /Length "
+        std.text.push_u64(mut stream, pages[p].len())
+        stream.push(" >> stream\n")
+        stream.push(pages[p])
+        stream.push("\nendstream")
+        objects.push(app.pdf_obj(content_id, stream))
+    }
+    let pdf: str = "%PDF-1.4\n"
+    let offsets: Vec<u64> = []
+    for obj in objects {
+        offsets.push(pdf.len())
+        pdf.push(obj)
+    }
+    let xref = pdf.len()
+    let size = objects.len() + 1
+    pdf.push("xref\n0 ")
+    std.text.push_u64(mut pdf, size)
+    pdf.push("\n0000000000 65535 f \n")
+    for off in offsets {
+        let digits: str = ""
+        std.text.push_u64(mut digits, off)
+        let pad = if digits.len() < 10 { 10 - digits.len() } else { 0 }
+        for k in 0..pad { pdf.push("0") }
+        pdf.push(digits)
+        pdf.push(" 00000 n \n")
+    }
+    pdf.push("trailer << /Size ")
+    std.text.push_u64(mut pdf, size)
+    pdf.push(" /Root 1 0 R >>\nstartxref\n")
+    std.text.push_u64(mut pdf, xref)
+    pdf.push("\n%%EOF\n")
+    app.utf8(pdf)
+}
+
+priv fn xml_escape(text: str) -> str {
+    app.escape_html(text)
+}
+
+priv fn crc32(data: [u8]) -> u32 {
+    let crc: u32 = 0xffffffffu32
+    for b in data {
+        crc = crc ^ b.to_u32()
+        for k in 0..8 {
+            let bit = crc & 1u32
+            crc = crc >> 1
+            if bit != 0 { crc = crc ^ 0xedb88320u32 }
+        }
+    }
+    crc ^ 0xffffffffu32
+}
+
+priv fn push_u16(mut out: Vec<u8>, n: u32) {
+    out.push((n & 255u32).to_u8())
+    out.push(((n >> 8) & 255u32).to_u8())
+}
+
+priv fn push_u32(mut out: Vec<u8>, n: u32) {
+    app.push_u16(mut out, n)
+    app.push_u16(mut out, n >> 16)
+}
+
+priv fn zip_store(mut out: Vec<u8>, mut central: Vec<u8>, name: str, body: str) {
+    let name_bytes = app.utf8(name)
+    let data = app.utf8(body)
+    let crc = app.crc32(data.view_of())
+    let offset = out.len().to_u32()
+    app.push_u32(mut out, 0x04034b50u32)
+    app.push_u16(mut out, 20)
+    app.push_u16(mut out, 0)
+    app.push_u16(mut out, 0)
+    app.push_u16(mut out, 0)
+    app.push_u16(mut out, 0)
+    app.push_u32(mut out, crc)
+    app.push_u32(mut out, data.len().to_u32())
+    app.push_u32(mut out, data.len().to_u32())
+    app.push_u16(mut out, name_bytes.len().to_u32())
+    app.push_u16(mut out, 0)
+    for b in name_bytes { out.push(b) }
+    for b in data { out.push(b) }
+    app.push_u32(mut central, 0x02014b50u32)
+    app.push_u16(mut central, 20)
+    app.push_u16(mut central, 20)
+    app.push_u16(mut central, 0)
+    app.push_u16(mut central, 0)
+    app.push_u16(mut central, 0)
+    app.push_u16(mut central, 0)
+    app.push_u32(mut central, crc)
+    app.push_u32(mut central, data.len().to_u32())
+    app.push_u32(mut central, data.len().to_u32())
+    app.push_u16(mut central, name_bytes.len().to_u32())
+    app.push_u16(mut central, 0)
+    app.push_u16(mut central, 0)
+    app.push_u16(mut central, 0)
+    app.push_u16(mut central, 0)
+    app.push_u32(mut central, 0)
+    app.push_u32(mut central, offset)
+    for b in name_bytes { central.push(b) }
+}
+
+priv fn export_docx(title: str, body: str) -> Vec<u8> {
+    let doc: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>"
+    doc.push("<w:p><w:r><w:t>")
+    doc.push(app.xml_escape(title))
+    doc.push("</w:t></w:r></w:p>")
+    for line in body.lines() {
+        doc.push("<w:p><w:r><w:t xml:space=\"preserve\">")
+        doc.push(app.xml_escape(line))
+        doc.push("</w:t></w:r></w:p>")
+    }
+    doc.push("<w:sectPr/></w:body></w:document>")
+    let types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"
+    let out: Vec<u8> = []
+    let central: Vec<u8> = []
+    app.zip_store(mut out, mut central, "[Content_Types].xml", types)
+    app.zip_store(mut out, mut central, "_rels/.rels", rels)
+    app.zip_store(mut out, mut central, "word/document.xml", doc)
+    let central_at = out.len().to_u32()
+    for b in central { out.push(b) }
+    app.push_u32(mut out, 0x06054b50u32)
+    app.push_u16(mut out, 0)
+    app.push_u16(mut out, 0)
+    app.push_u16(mut out, 3)
+    app.push_u16(mut out, 3)
+    app.push_u32(mut out, central.len().to_u32())
+    app.push_u32(mut out, central_at)
+    app.push_u16(mut out, 0)
+    out
+}

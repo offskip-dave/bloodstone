@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bloodstone dictation</title>
+  <style>
+    body { font: 16px sans-serif; margin: 24px; background: #18181b; color: #f4f4f5; }
+    p { opacity: 0.8; }
+  </style>
+</head>
+<body>
+  <h1>Bloodstone dictation</h1>
+  <p id="status">Listening… speak now.</p>
+  <script>
+    const status = document.getElementById('status')
+    const lang = new URLSearchParams(location.search).get('lang') || 'en-US'
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Rec) {
+      status.textContent = 'Speech recognition is not available in this browser.'
+      fetch('/fail', { method: 'POST', body: status.textContent })
+    } else {
+      const rec = new Rec()
+      rec.lang = lang
+      rec.interimResults = false
+      rec.onresult = (ev) => {
+        const text = [...ev.results].map(r => r[0].transcript).join(' ').trim()
+        status.textContent = text || 'No speech heard.'
+        fetch('/done', { method: 'POST', body: text })
+      }
+      rec.onerror = (ev) => {
+        status.textContent = ev.error || 'Dictation failed'
+        fetch('/fail', { method: 'POST', body: status.textContent })
+      }
+      rec.onend = () => {
+        if (status.textContent === 'Listening… speak now.') {
+          fetch('/fail', { method: 'POST', body: 'No speech heard' })
+        }
+      }
+      rec.start()
+    }
+  </script>
+</body>
+</html>

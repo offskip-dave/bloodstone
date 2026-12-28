@@ -1,0 +1,447 @@
+/// Preferences blob, accent palette, and the Obsidian-style settings window.
+namespace app
+
+pub fn accent_color(index: u64) -> ui.Color {
+    match index {
+        1 => ui.Color.from_rgb(0x2563ebu32, 1.0)
+        2 => ui.Color.from_rgb(0x0d9488u32, 1.0)
+        3 => ui.Color.from_rgb(0xd97706u32, 1.0)
+        4 => ui.Color.from_rgb(0x7c3aedu32, 1.0)
+        _ => ui.Color.from_rgb(0xdc2626u32, 1.0)
+    }
+}
+
+pub fn accent_name(index: u64) -> str {
+    match index {
+        1 => "Blue"
+        2 => "Teal"
+        3 => "Amber"
+        4 => "Violet"
+        _ => "Bloodstone"
+    }
+}
+
+priv fn flag(on: bool) -> str {
+    if on { "1" } else { "0" }
+}
+
+priv fn put_line(mut blob: str, key: str, value: str) {
+    if !blob.is_empty() { blob.push("\n") }
+    blob.push(key)
+    blob.push("=")
+    blob.push(value)
+}
+
+pub fn settings_blob(s: app.State) -> str {
+    let blob: str = ""
+    app.put_line(mut blob, "dark", app.flag(s.dark))
+    let accent: str = ""
+    std.text.push_u64(mut accent, s.accent)
+    app.put_line(mut blob, "accent", accent)
+    let font: str = ""
+    std.text.push_u64(mut font, s.font_pt.to_u64())
+    app.put_line(mut blob, "font", font)
+    app.put_line(mut blob, "readable", app.flag(s.readable))
+    app.put_line(mut blob, "reading", app.flag(s.default_reading))
+    app.put_line(mut blob, "ribbon", app.flag(s.show_ribbon))
+    app.put_line(mut blob, "status", app.flag(s.show_status))
+    app.put_line(mut blob, "left", app.flag(s.show_left))
+    app.put_line(mut blob, "right", app.flag(s.show_right))
+    app.put_line(mut blob, "confirm_delete", app.flag(s.confirm_delete))
+    app.put_line(mut blob, "new_in_folder", app.flag(s.new_in_folder))
+    app.put_line(mut blob, "lang", s.lang)
+    blob
+}
+
+priv fn parse_flag(value: str) -> bool {
+    value.trim() == "1" || vault.fold(value.trim()) == "true"
+}
+
+pub fn apply_settings(mut s: app.State, blob: str) {
+    for line in blob.lines() {
+        let parts = line.split("=")
+        if parts.len() < 2 { continue }
+        let key = parts[0].trim()
+        let value = parts[1].trim()
+        match key {
+            "dark" => s.dark = app.parse_flag(value)
+            "accent" => {
+                let n = try { std.num.parse_u64(value)? } catch {
+                    std.Malformed => 0
+                    std.Overflow => 0
+                }
+                s.accent = if n > 4 { 0 } else { n }
+            }
+            "font" => {
+                let n = try { std.num.parse_u64(value)? } catch {
+                    std.Malformed => 15
+                    std.Overflow => 15
+                }
+                let clamped = if n < 13 { 13 } else if n > 21 { 21 } else { n }
+                s.font_pt = clamped.to_f32()
+            }
+            "readable" => s.readable = app.parse_flag(value)
+            "reading" => s.default_reading = app.parse_flag(value)
+            "ribbon" => s.show_ribbon = app.parse_flag(value)
+            "status" => s.show_status = app.parse_flag(value)
+            "left" => s.show_left = app.parse_flag(value)
+            "right" => s.show_right = app.parse_flag(value)
+            "confirm_delete" => s.confirm_delete = app.parse_flag(value)
+            "new_in_folder" => s.new_in_folder = app.parse_flag(value)
+            "lang" => {
+                if app.lang_ok(value) { s.lang = value.clone() }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn take_settings(mut s: app.State) -> bool {
+    if !s.want_settings { return false }
+    s.want_settings = false
+    true
+}
+
+priv fn page_name(page: app.SettingsPage) -> str {
+    match page {
+        .About => "About"
+        .Appearance => "Appearance"
+        .Interface => "Interface"
+        .Editor => "Editor"
+        .Files => "Files"
+        .Hotkeys => "Hotkeys"
+        .Language => "Language"
+    }
+}
+
+priv fn page_matches(s: app.State, page: app.SettingsPage) -> bool {
+    let q = vault.fold(s.settings_filter.trim())
+    if q.is_empty() { return true }
+    if vault.fold(app.page_name(page)).contains(q) { return true }
+    match page {
+        .About => vault.fold("Bloodstone version vault").contains(q)
+        .Appearance => vault.fold("color scheme accent font size").contains(q)
+        .Interface => vault.fold("ribbon status bar file tree backlinks").contains(q)
+        .Editor => vault.fold("reading source readable line length").contains(q)
+        .Files => vault.fold("new notes folder confirm delete").contains(q)
+        .Hotkeys => vault.fold("shortcut save search switcher settings").contains(q)
+        .Language => vault.fold("language english japanese spanish french german chinese").contains(q)
+    }
+}
+
+priv fn row_matches(s: app.State, title: str, desc: str) -> bool {
+    let q = vault.fold(s.settings_filter.trim())
+    if q.is_empty() { return true }
+    if vault.fold(app.page_name(s.settings_page)).contains(q) { return true }
+    vault.fold(title).contains(q) || vault.fold(desc).contains(q)
+}
+
+priv fn setting_copy(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, title: str, desc: str) {
+    v.col("copy", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        let shown_title: str = title.clone()
+        shown_title.push(" ")
+        v.text_box("title", shown_title, .Fill, .Hug, ink(s, mut v, t))
+        let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
+        let shown_desc: str = desc.clone()
+        shown_desc.push(" ")
+        v.text_box("desc", shown_desc, .Fill, .Hug, muted)
+    }
+}
+
+priv fn choice_chip(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, label: str, active: bool, move msg: app.Msg) {
+    let st = v.style(ui.Style {
+        bg: if active { .Some(t.accent.with_alpha(0.18)) } else { .Some(t.bg) }
+        hover_bg: .Some(t.subtle.with_alpha(0.16))
+        pressed_bg: .Some(t.accent.with_alpha(0.28))
+        color: .Some(if active { t.text } else { t.muted })
+        border_w: 1.0
+        border: .Some(if active { t.accent } else { t.border })
+        radius: 4.0
+        pad: ui.Insets.xy(10.0, 5.0)
+        font: app.ui_font(s, 13.0, ui.FACE_MEDIUM)
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+priv fn loc(s: app.State, en: str) -> str {
+    app.t(s.lang, en)
+}
+
+priv fn draw_nav_item(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, page: app.SettingsPage) {
+    if !app.page_matches(s, page) { return }
+    let name = app.loc(s, app.page_name(page))
+    let active = s.settings_page == page
+    let st = v.style(ui.Style {
+        bg: if active { .Some(t.accent) } else { .None }
+        hover_bg: .Some(if active { t.accent } else { t.subtle.with_alpha(0.16) })
+        color: .Some(if active { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text })
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let ink = v.style(ui.Style { color: .Some(if active { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text }), font: app.ui_font(s, 13.0, ui.FACE_MEDIUM) })
+    v.row(name, ui.Box { w: .Fill, style: st }) { mut v =>
+        v.on_click(app.Msg.PickSettings { page })
+        v.describe_click_label(name)
+        v.text_box("nav-name", name, .Fill, .Hug, ink)
+    }
+}
+
+priv fn draw_toggle_row(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, title: str, desc: str, on: bool, move msg: app.Msg) {
+    if !app.row_matches(s, title, desc) { return }
+    v.row(key, ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+        app.setting_copy(s, mut v, t, title, desc)
+        app.choice_chip(s, mut v, t, "tog", app.loc(s, if on { "On" } else { "Off" }), on, move msg)
+    }
+    v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+}
+
+pub fn draw_settings(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    let scrim_a: f32 = if s.dark { 0.56 } else { 0.36 }
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, scrim_a)), overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, overlay: true, blocks_input: true, border_w: 1.0, border: .Some(t.border) })
+    v.stack("settings-shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.rect("settings-back", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.HideOverlay)
+        v.col("settings-center", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.spacer("set-top", .Fixed { pt: 0.0 }, .Fixed { pt: 36.0 })
+            v.row("settings", ui.Box { w: .Fill, h: .Fixed { pt: 560.0 }, max_w: 860.0, style: panel }) { mut v =>
+                let nav = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(12.0) })
+                v.col("set-nav", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill, gap: 4.0, style: nav }) { mut v =>
+                    v.field("set-q", app.loc(s, "Search settings"), s.settings_filter, field_spec(s, mut v, t, 32.0), |move text| app.Msg.SettingsFilter { text: move text })
+                    let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 11.0, ui.FACE_MEDIUM) })
+                    v.text_box("opt-h", app.loc(s, "OPTIONS"), .Fill, .Hug, muted)
+                    app.draw_nav_item(s, mut v, t, .About)
+                    app.draw_nav_item(s, mut v, t, .Appearance)
+                    app.draw_nav_item(s, mut v, t, .Interface)
+                    app.draw_nav_item(s, mut v, t, .Editor)
+                    app.draw_nav_item(s, mut v, t, .Files)
+                    app.draw_nav_item(s, mut v, t, .Hotkeys)
+                    app.draw_nav_item(s, mut v, t, .Language)
+                }
+                v.rect("set-split", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(t.border) }) })
+                v.col("set-body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0), gap: 4.0 }) { mut v =>
+                    v.row("set-head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                        let title = v.style(ui.Style { font: app.ui_font(s, 20.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+                        v.text_box("set-title", app.loc(s, app.page_name(s.settings_page)), .Fill, .Hug, title)
+                        icon_button(mut v, t, "set-close", "ic-set-close", .Close, app.loc(s, "Close"), .HideOverlay)
+                    }
+                    v.scroll("set-scroll", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
+                        match s.settings_page {
+                            .About => app.draw_about(s, mut v, t)
+                            .Appearance => app.draw_appearance(s, mut v, t)
+                            .Interface => app.draw_interface(s, mut v, t)
+                            .Editor => app.draw_editor_settings(s, mut v, t)
+                            .Files => app.draw_files_settings(s, mut v, t)
+                            .Hotkeys => app.draw_hotkeys(s, mut v, t)
+                            .Language => app.draw_language(s, mut v, t)
+                        }
+                    }
+                }
+            }
+            v.spacer("set-bottom", .Fixed { pt: 0.0 }, .Fill)
+        }
+    }
+}
+
+priv fn draw_about(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    if app.row_matches(s, "Bloodstone", "Local-first Markdown vault") {
+        v.row("about-brand", ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Bloodstone"), app.loc(s, "Local-first Markdown vault for desktop and the browser."))
+            let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 13.0, ui.FACE_REGULAR) })
+            v.label_styled("0.1", muted)
+        }
+        v.rect("about-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+    }
+    if app.row_matches(s, "Blood", "Language version") {
+        v.row("about-blood", ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Blood"), app.loc(s, "Pinned language and UI toolkit version."))
+            let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 13.0, ui.FACE_REGULAR) })
+            v.label_styled("0.0.25", muted)
+        }
+        v.rect("blood-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+    }
+    if app.row_matches(s, "Vault", "Open folder") {
+        let path = if s.vault_root.is_empty() { app.loc(s, "No vault open") } else { s.vault_root.clone() }
+        v.row("about-vault", ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Vault"), app.loc(s, "Folder currently open in this window."))
+            let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_REGULAR) })
+            v.text_box("vault-path", path, .Hug, .Hug, muted)
+        }
+    }
+}
+
+priv fn draw_appearance(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    if app.row_matches(s, "Base color scheme", "Choose Bloodstone's default color scheme.") {
+        v.row("scheme", ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Base color scheme"), app.loc(s, "Choose Bloodstone's default color scheme."))
+            v.row("scheme-picks", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                app.choice_chip(s, mut v, t, "scheme-dark", app.loc(s, "Dark"), s.dark, .SetScheme { dark: true })
+                app.choice_chip(s, mut v, t, "scheme-light", app.loc(s, "Light"), !s.dark, .SetScheme { dark: false })
+            }
+        }
+        v.rect("scheme-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+    }
+    if app.row_matches(s, "Accent color", "Choose the accent color used throughout the app.") {
+        v.row("accent", ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Accent color"), app.loc(s, "Choose the accent color used in the app."))
+            v.row("accent-picks", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                for i in 0..5 {
+                    app.draw_swatch(s, mut v, t, i)
+                }
+            }
+        }
+        v.rect("accent-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+    }
+    if app.row_matches(s, "Font size", "Font size in pixels that affects reading views.") {
+        v.row("font", ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Font size"), app.loc(s, "Font size in pixels for reading views."))
+            v.row("font-picks", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let down = if s.font_pt > 13.0 { s.font_pt.to_u64() - 1 } else { 13 }
+                let up = if s.font_pt < 21.0 { s.font_pt.to_u64() + 1 } else { 21 }
+                app.choice_chip(s, mut v, t, "font-down", "−", false, .SetFont { size: down })
+                let shown: str = ""
+                std.text.push_u64(mut shown, s.font_pt.to_u64())
+                shown.push(" ")
+                let ink_font = v.style(ui.Style { color: .Some(t.text), font: app.ui_font(s, 13.0, ui.FACE_MEDIUM) })
+                v.text_box("font-val", shown, .Hug, .Hug, ink_font)
+                app.choice_chip(s, mut v, t, "font-up", "+", false, .SetFont { size: up })
+            }
+        }
+    }
+}
+
+priv fn draw_swatch(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, index: u64) {
+    let key: str = "sw"
+    std.text.push_u64(mut key, index)
+    let ink_key: str = key.clone()
+    ink_key.push("-c")
+    let name = app.loc(s, app.accent_name(index))
+    let active = s.accent == index
+    let st = v.style(ui.Style {
+        hover_bg: .Some(t.subtle.with_alpha(0.16))
+        radius: 12.0
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, style: st }) { mut v =>
+        v.on_click(app.Msg.SetAccent { index })
+        v.describe_click_label(name)
+        let color = app.accent_color(index)
+        v.canvas_static(ink_key, ui.Size { w: 24.0, h: 24.0 }) { mut ctx =>
+            ctx.arc(ui.canvas.Pt.new(12.0, 12.0), 7.0, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 14.0, ink: color, caps: 1u32 })
+            if active {
+                ctx.arc(ui.canvas.Pt.new(12.0, 12.0), 10.5, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 1.5, ink: t.text, caps: 1u32 })
+            }
+        }
+        let hidden = v.style(ui.Style { opacity: 0.0, font: ui.Font.sized(0.01, 0u8) })
+        v.text_box("a11y", name, .Fixed { pt: 0.0 }, .Hug, hidden)
+    }
+}
+
+priv fn draw_interface(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    app.draw_toggle_row(s, mut v, t, "rib", app.loc(s, "Show ribbon"), app.loc(s, "Display the vertical toolbar on the side of the window."), s.show_ribbon, .SetRibbon { on: !s.show_ribbon })
+    app.draw_toggle_row(s, mut v, t, "stat", app.loc(s, "Show status bar"), app.loc(s, "Display backlinks, words, and characters at the bottom."), s.show_status, .SetStatusBar { on: !s.show_status })
+    app.draw_toggle_row(s, mut v, t, "left", app.loc(s, "Show file explorer"), app.loc(s, "Display the folder tree on the left."), s.show_left, .ToggleLeft)
+    app.draw_toggle_row(s, mut v, t, "right", app.loc(s, "Show backlinks"), app.loc(s, "Display backlinks and outline on the right."), s.show_right, .ToggleRight)
+}
+
+priv fn draw_editor_settings(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    if app.row_matches(s, "Default view for new tabs", "The default view for a note when it is opened.") {
+        v.row("def-view", ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Default view for new tabs"), app.loc(s, "The view used when a note is opened."))
+            v.row("view-picks", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                app.choice_chip(s, mut v, t, "view-read", app.loc(s, "Reading"), s.default_reading, .SetDefaultReading { reading: true })
+                app.choice_chip(s, mut v, t, "view-src", app.loc(s, "Source"), !s.default_reading, .SetDefaultReading { reading: false })
+            }
+        }
+        v.rect("view-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+    }
+    app.draw_toggle_row(s, mut v, t, "readlen", app.loc(s, "Readable line length"), app.loc(s, "Limit the maximum line width for easier reading."), s.readable, .SetReadable { on: !s.readable })
+}
+
+priv fn draw_files_settings(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    app.draw_toggle_row(s, mut v, t, "newfold", app.loc(s, "Create new notes in the selected folder"), app.loc(s, "When off, new notes and folders are created in the vault root."), s.new_in_folder, .SetNewInFolder { on: !s.new_in_folder })
+    app.draw_toggle_row(s, mut v, t, "confdel", app.loc(s, "Confirm before deleting files"), app.loc(s, "Avoid accidentally deleting files."), s.confirm_delete, .SetConfirmDelete { on: !s.confirm_delete })
+}
+
+priv fn hotkey_row(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, name: str, keys: str) {
+    if !app.row_matches(s, name, keys) { return }
+    v.row(key, ui.Box { w: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        v.text_box("hk-name", name, .Fill, .Hug, ink(s, mut v, t))
+        let muted = v.style(ui.Style { color: .Some(t.muted), font: app.ui_font(s, 12.0, ui.FACE_MEDIUM) })
+        v.label_styled(keys, muted)
+    }
+    v.rect("hk-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) })
+}
+
+priv fn draw_hotkeys(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    app.hotkey_row(s, mut v, t, "hk-save", app.loc(s, "Save"), "Ctrl+S")
+    app.hotkey_row(s, mut v, t, "hk-mode", app.loc(s, "Toggle reading view"), "Ctrl+E")
+    app.hotkey_row(s, mut v, t, "hk-switch", app.loc(s, "Quick switcher"), "Ctrl+P")
+    app.hotkey_row(s, mut v, t, "hk-search", app.loc(s, "Search"), "Ctrl+Shift+F")
+    app.hotkey_row(s, mut v, t, "hk-split", app.loc(s, "Toggle split"), "Ctrl+\\")
+    app.hotkey_row(s, mut v, t, "hk-left", app.loc(s, "Toggle file explorer"), "Ctrl+[")
+    app.hotkey_row(s, mut v, t, "hk-right", app.loc(s, "Toggle backlinks"), "Ctrl+]")
+    app.hotkey_row(s, mut v, t, "hk-set", app.loc(s, "Open settings"), "Ctrl+,")
+    app.hotkey_row(s, mut v, t, "hk-hist", app.loc(s, "History"), "Ctrl+H")
+    app.hotkey_row(s, mut v, t, "hk-esc", app.loc(s, "Close overlay"), "Escape")
+}
+
+priv fn draw_lang_option(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme, key: str, code: str) {
+    let name = app.lang_name(code)
+    let on = s.lang == code
+    let st = v.style(ui.Style {
+        bg: if on { .Some(t.subtle.with_alpha(0.18)) } else { .None }
+        hover_bg: .Some(t.subtle.with_alpha(0.16))
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let ink = v.style(ui.Style { color: .Some(t.text), font: app.ui_font(s, 13.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }) })
+    v.row(key, ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.on_click(app.Msg.SetLang { code: code.clone() })
+        v.describe_click_label(name)
+        v.text_box("lang-opt-name", name, .Fill, .Hug, ink)
+        if on { app.icon(mut v, "lang-opt-check", .Check, t.accent) }
+    }
+}
+
+priv fn draw_language(s: app.State, mut v: ui.View<app.Msg>, t: ui.Theme) {
+    if app.row_matches(s, "Interface language", "Choose the language used by Bloodstone menus and settings.") {
+        v.row("lang", ui.Box { w: .Fill, gap: 16.0, align: .Start, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            app.setting_copy(s, mut v, t, app.loc(s, "Interface language"), app.loc(s, "Choose the language used by Bloodstone menus and settings."))
+            v.col("lang-drop", ui.Box { w: .Fixed { pt: 188.0 }, gap: 4.0 }) { mut v =>
+                let trigger = v.style(ui.Style {
+                    bg: .Some(t.bg)
+                    hover_bg: .Some(t.subtle.with_alpha(0.16))
+                    border_w: 1.0
+                    border: .Some(t.border)
+                    radius: 6.0
+                    pad: ui.Insets.xy(10.0, 7.0)
+                })
+                let name = app.lang_name(s.lang)
+                let ink = v.style(ui.Style { color: .Some(t.text), font: app.ui_font(s, 13.0, ui.FACE_MEDIUM) })
+                v.row("lang-trigger", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: trigger }) { mut v =>
+                    v.on_click(.ToggleLangMenu)
+                    v.describe_click_label(app.loc(s, "Interface language"))
+                    v.text_box("lang-current", name, .Fill, .Hug, ink)
+                    app.icon(mut v, "lang-chev", .Down, t.muted)
+                }
+                if s.lang_menu {
+                    let menu = v.style(ui.Style {
+                        bg: .Some(t.surface)
+                        border_w: 1.0
+                        border: .Some(t.border)
+                        radius: 6.0
+                        pad: ui.Insets.all(4.0)
+                    })
+                    v.col("lang-menu", ui.Box { w: .Fill, gap: 2.0, style: menu }) { mut v =>
+                        app.draw_lang_option(s, mut v, t, "lang-en", "en")
+                        app.draw_lang_option(s, mut v, t, "lang-ja", "ja")
+                        app.draw_lang_option(s, mut v, t, "lang-es", "es")
+                        app.draw_lang_option(s, mut v, t, "lang-fr", "fr")
+                        app.draw_lang_option(s, mut v, t, "lang-de", "de")
+                        app.draw_lang_option(s, mut v, t, "lang-zh", "zh")
+                    }
+                }
+            }
+        }
+    }
+}

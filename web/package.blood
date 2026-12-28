@@ -24,6 +24,13 @@ Package {
             "vault_clear"
             "vault_put"
             "vault_commit"
+            "settings_write"
+            "settings_read"
+            "action_read"
+            "history_blob"
+            "history_write"
+            "dictate_write"
+            "export_read"
         ]
         common: Link { c_sources: ["hold.c", "ui_stubs.c"] }
     }

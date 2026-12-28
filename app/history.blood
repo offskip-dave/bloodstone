@@ -1,0 +1,102 @@
+/// Saved-note versions that can be stepped older or newer.
+namespace app
+
+pub fn history_blob(versions: Vec<str>) -> str {
+    let blob: str = ""
+    for body in versions {
+        blob.push("@")
+        std.text.push_u64(mut blob, body.len())
+        blob.push("\n")
+        blob.push(body)
+        if !body.ends_with("\n") { blob.push("\n") }
+    }
+    blob
+}
+
+pub fn parse_history(blob: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let bytes: [u8] = blob
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] != 64 {
+            i += 1
+            continue
+        }
+        let n: u64 = 0
+        let j = i + 1
+        while j < bytes.len() && bytes[j] != 10 {
+            if bytes[j] < 48 || bytes[j] > 57 { return out }
+            n = n * 10 + (bytes[j] - 48).to_u64()
+            j += 1
+        }
+        if j >= bytes.len() { return out }
+        let start = j + 1
+        if start + n > bytes.len() { return out }
+        let body = blob[start..start + n].clone()
+        out.push(body)
+        i = start + n
+        if i < bytes.len() && bytes[i] == 10 { i += 1 }
+    }
+    out
+}
+
+pub fn seed_history(mut s: app.State) {
+    s.history = []
+    s.history_at = 0
+    if s.source.is_empty() && app.active_path(s).is_empty() { return }
+    s.history.push(s.source.clone())
+}
+
+pub fn push_history(mut s: app.State) {
+    if s.history.len() == 0 {
+        app.seed_history(mut s)
+        return
+    }
+    if s.history_at + 1 < s.history.len() {
+        let kept: Vec<str> = []
+        for i in 0..=s.history_at { kept.push(s.history[i].clone()) }
+        s.history = move kept
+    }
+    let last = s.history[s.history.len() - 1].clone()
+    if last == s.source { return }
+    s.history.push(s.source.clone())
+    s.history_at = s.history.len() - 1
+    s.want_history = true
+}
+
+pub fn step_history(mut s: app.State, older: bool) {
+    if s.history.len() == 0 { app.seed_history(mut s) }
+    if older {
+        if s.history_at == 0 { return }
+        s.history_at -= 1
+    } else {
+        if s.history_at + 1 >= s.history.len() { return }
+        s.history_at += 1
+    }
+}
+
+pub fn restore_history(mut s: app.State) {
+    if s.history.len() == 0 { return }
+    if s.history_at >= s.history.len() { s.history_at = s.history.len() - 1 }
+    s.source = s.history[s.history_at].clone()
+    s.dirty = true
+    s.reading = false
+    s.overlay = .None
+    app.sync_source(mut s)
+    s.status = "Restored version"
+}
+
+pub fn apply_dictate(mut s: app.State, text: str) {
+    let spoken = text.trim()
+    if spoken.is_empty() { return }
+    if app.active_path(s).is_empty() { return }
+    if !s.source.is_empty() && !s.source.ends_with("\n") && !s.source.ends_with(" ") {
+        s.source.push(" ")
+    }
+    s.source.push(spoken)
+    s.dirty = true
+    s.reading = false
+    s.listening = false
+    app.sync_source(mut s)
+    s.status = "Dictated"
+}

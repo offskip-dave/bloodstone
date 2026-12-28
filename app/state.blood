@@ -8,6 +8,20 @@ pub enum Overlay {
     Palette
     Search
     Confirm
+    Settings
+    History
+    Export
+}
+
+@derive(Copy, Eq)
+pub enum SettingsPage {
+    About
+    Appearance
+    Interface
+    Editor
+    Files
+    Hotkeys
+    Language
 }
 
 @derive(Copy, Eq)
@@ -56,6 +70,28 @@ pub enum Msg {
     SetStatus { text: str }
     Tick
     LoadVault { path: str }
+    ShowSettings
+    PickSettings { page: app.SettingsPage }
+    SettingsFilter { text: str }
+    SetScheme { dark: bool }
+    SetAccent { index: u64 }
+    SetFont { size: u64 }
+    SetReadable { on: bool }
+    SetDefaultReading { reading: bool }
+    SetRibbon { on: bool }
+    SetStatusBar { on: bool }
+    SetConfirmDelete { on: bool }
+    SetNewInFolder { on: bool }
+    SetLang { code: str }
+    ToggleLangMenu
+    ShowHistory
+    HistoryOlder
+    HistoryNewer
+    HistoryRestore
+    ShowExport
+    ExportAs { kind: str }
+    StartDictate
+    DictateText { text: str }
 }
 
 pub struct State {
@@ -86,6 +122,28 @@ pub struct State {
     pub path_draft: str
     pub new_name: str
     pub naming: bool
+    pub accent: u64
+    pub font_pt: f32
+    pub readable: bool
+    pub default_reading: bool
+    pub show_ribbon: bool
+    pub show_status: bool
+    pub confirm_delete: bool
+    pub new_in_folder: bool
+    pub settings_page: app.SettingsPage
+    pub settings_filter: str
+    pub want_settings: bool
+    pub lang: str
+    pub lang_menu: bool
+    pub ui_face: u8
+    pub history: Vec<str>
+    pub history_at: u64
+    pub want_history: bool
+    pub want_history_load: bool
+    pub want_dictate: bool
+    pub listening: bool
+    pub want_export: str
+    pub export_name: str
 }
 
 pub fn State.empty() -> app.State {
@@ -117,6 +175,28 @@ pub fn State.empty() -> app.State {
         path_draft: ""
         new_name: "Untitled.md"
         naming: false
+        accent: 0
+        font_pt: 15.0
+        readable: true
+        default_reading: true
+        show_ribbon: true
+        show_status: true
+        confirm_delete: true
+        new_in_folder: true
+        settings_page: .About
+        settings_filter: ""
+        want_settings: false
+        lang: "en"
+        lang_menu: false
+        ui_face: 0
+        history: []
+        history_at: 0
+        want_history: false
+        want_history_load: false
+        want_dictate: false
+        listening: false
+        want_export: ""
+        export_name: ""
     }
 }
 
@@ -190,10 +270,13 @@ pub fn open_now(mut s: app.State, path: str) {
     }
     s.source = note.body.clone()
     s.dirty = false
-    s.reading = true
+    s.reading = s.default_reading
     s.show_graph = false
     s.selected_folder = vault.dir_of(path)
     s.status = path.clone()
+    app.seed_history(mut s)
+    s.want_history_load = true
+    s.listening = false
 }
 
 pub fn visible_tree(s: app.State) -> Vec<vault.TreeRow> {
@@ -203,7 +286,8 @@ pub fn visible_tree(s: app.State) -> Vec<vault.TreeRow> {
 pub fn note_path_for(s: app.State, name: str) -> str {
     let raw = name.trim()
     if raw.contains("/") { return vault.with_md(raw) }
-    vault.with_md(vault.join_rel(s.selected_folder, raw))
+    let folder = if s.new_in_folder { s.selected_folder.clone() } else { "" }
+    vault.with_md(vault.join_rel(folder, raw))
 }
 
 pub fn folder_path_for(s: app.State, name: str) -> str {
@@ -212,7 +296,9 @@ pub fn folder_path_for(s: app.State, name: str) -> str {
         let n = raw.len()
         if n >= 3 { raw[0..n - 3].clone() } else { raw.clone() }
     } else { raw.clone() }
-    if cleaned.contains("/") { cleaned } else { vault.join_rel(s.selected_folder, cleaned) }
+    if cleaned.contains("/") { return cleaned }
+    let folder = if s.new_in_folder { s.selected_folder.clone() } else { "" }
+    vault.join_rel(folder, cleaned)
 }
 
 pub fn request_open(mut s: app.State, path: str) {
